@@ -1,0 +1,138 @@
+// 버스 주차 게임 — 진입점
+import { LEVELS } from './levels.js';
+import { World } from './view/world.js';
+import { UI } from './ui.js';
+import { Sfx } from './audio.js';
+
+const STORE_KEY = 'bus-parking:v1';
+const HINTS_PER_LEVEL = 3;
+
+function loadStore() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch { return {}; }
+}
+function saveStore(data) {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* 저장이 막힌 환경에서도 게임은 된다 */ }
+}
+
+function start(saved) {
+  const store = loadStore();
+  const state = {
+    level: Math.max(0, Math.min(LEVELS.length - 1, Number(saved?.level ?? store.level ?? 0) || 0)),
+    sound: store.sound !== false,
+    hints: HINTS_PER_LEVEL,
+    started: !!saved?.started,
+    overlay: null,
+  };
+  // 새 버전이 올라와 페이지가 다시 열려도 하던 레벨에서 이어 간다
+  window.claude?.hot?.snapshot?.(() => ({ level: state.level, started: state.started }));
+
+  const sfx = new Sfx();
+  sfx.enabled = state.sound;
+  const canvas = document.getElementById('scene');
+  const used = { hint: false, slot: false };
+
+  const ui = new UI({
+    start: () => { sfx.unlock(); state.started = true; state.overlay = null; ui.hideOverlay(); sfx.play('tap'); },
+    restart: () => { sfx.unlock(); load(state.level); },
+    next: () => { sfx.unlock(); load(state.level >= LEVELS.length - 1 ? 0 : state.level + 1); },
+    hint: () => {
+      sfx.unlock();
+      if (state.hints <= 0 || state.overlay) return;
+      if (world.showHint()) { state.hints--; used.hint = true; ui.setHints(state.hints); sfx.play('tap'); }
+      else ui.toast('지금은 알려 줄 수가 없어요');
+    },
+    addSlot: () => {
+      sfx.unlock();
+      if (state.overlay) return;
+      if (world.unlockSlot()) used.slot = true;
+    },
+    toggleSound: () => {
+      state.sound = !state.sound;
+      sfx.enabled = state.sound;
+      if (state.sound) sfx.unlock();
+      ui.setSound(state.sound);
+      saveStore({ ...loadStore(), sound: state.sound });
+    },
+    openLevels: () => { if (state.overlay && state.overlay !== 'levels') return; state.overlay = 'levels'; ui.showLevels(state.level, LEVELS); },
+    closeLevels: () => { state.overlay = null; ui.hideOverlay(); },
+    pickLevel: (i) => load(i),
+  });
+
+  const world = new World(canvas, document.getElementById('labels'), {
+    toast: (t) => ui.toast(t),
+    progress: (r, t, inc) => ui.progress(r, t, inc),
+    slots: (extra) => { if (extra < (world.game?.def.extra ?? 0)) used.slot = true; ui.slots(extra); },
+    slotsFull: () => ui.slotsFull(),
+    sfx: (name, arg) => sfx.play(name, arg),
+    win: () => {
+      state.overlay = 'win';
+      const stars = 3 - (used.hint ? 1 : 0) - (used.slot ? 1 : 0);
+      ui.showWin({ last: state.level >= LEVELS.length - 1, level: state.level, stars });
+    },
+    lose: (reason) => { state.overlay = 'lose'; ui.showLose(reason); },
+  });
+  world.stage.onSeam = (px) => ui.setSeam(px);
+
+  function hudInsets() {
+    const app = document.getElementById('app').getBoundingClientRect();
+    const tip = document.getElementById('tip');
+    const edge = tip.hidden ? document.getElementById('hud-bottom').getBoundingClientRect().top : tip.getBoundingClientRect().top;
+    world.hudBottom = Math.max(60, app.bottom - edge + 8);
+  }
+
+  function load(i) {
+    state.level = i;
+    state.hints = HINTS_PER_LEVEL;
+    state.overlay = null;
+    used.hint = false; used.slot = false;
+    const def = LEVELS[i];
+    ui.hideOverlay();
+    ui.setLevel(i, def.name);
+    ui.setTip(def.tip);
+    ui.setHints(state.hints);
+    hudInsets();
+    world.loadLevel(def, { autoHint: i < 2 });
+    saveStore({ ...loadStore(), level: i });
+  }
+
+  ui.setSound(state.sound);
+  load(state.level);
+  if (!state.started) { state.overlay = 'start'; ui.showStart(); }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.overlay) return;
+    sfx.unlock();
+    world.tapAt(e.clientX, e.clientY);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'r' || e.key === 'R') load(state.level);
+  });
+
+  let resizeQueued = false;
+  const onResize = () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => { resizeQueued = false; hudInsets(); world.resize(); });
+  };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+  // 글꼴이 늦게 도착하면 HUD 높이가 달라지므로 한 번 더 맞춘다
+  document.fonts?.ready?.then(onResize);
+
+  // 자동 점검용 (화면에는 드러나지 않는다). speed = 시간 배속
+  const debug = { world, state, load, LEVELS, speed: 1 };
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    for (let i = 0; i < debug.speed; i++) world.update(dt);
+    world.render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  window.__bus = debug;
+}
+
+if (window.claude?.hot?.ready) window.claude.hot.ready(start);
+else start(window.claude?.hot?.data ?? {});

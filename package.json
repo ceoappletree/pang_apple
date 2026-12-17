@@ -1,0 +1,16 @@
+{
+  "name": "bus-parking-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "버스 주차 게임 - 들어오는 버스를 세우고, 세워 둔 버스를 내보내 손님을 모두 태우는 3D 퍼즐",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "verify": "node tools/verify-levels.mjs",
+    "serve": "node tools/serve.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "three": "^0.170.0"
+  }
+}

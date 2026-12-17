@@ -1,572 +1,329 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<meta name="theme-color" content="#1b2430" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>버스 주차 게임</title>
+<meta name="claude:search" content="버스 주차 게임은 3D 터미널 주차 퍼즐입니다. 주차장에 서 있는 버스를 눌러 화살표 방향으로 내보내 같은 색 손님을 태우고, 새로 들어오는 버스는 빛나는 주차 칸 중 한 곳을 골라 세웁니다. 장난감 같은 알록달록한 버스와 사람들이 나오는 세로 화면 모바일 게임으로, 버스 잼(Bus Jam)과 파킹 잼 류의 퍼즐을 뒤집은 방식입니다.">
+<meta name="theme-color" content="#dfe4ec">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
 <style>
-  :root{
-    --bg:#121821;
-    --panel:#1b2430;
-    --accent:#ffcc33;
-    --accent2:#4fc3f7;
-    --good:#4ade80;
-    --bad:#f87171;
-    --text:#e8edf3;
-    --muted:#8ea0b5;
-  }
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
-  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
-    user-select:none;-webkit-user-select:none;touch-action:none;}
-  #app{position:fixed;inset:0;display:flex;flex-direction:column;}
+:root {
+  /* layout: 세로 화면 한 장. 위 43%는 터미널, 아래는 주차장, 그 위에 입체 버튼과 꼬리표가 얹힌다 */
+  --ink: #1f2440;
+  --ink-soft: #596086;
+  --paper: #ffffff;
+  --sky: #dfe4ec;
+  --sun: #ffc21a;
+  --blue: #1f86f5;
+  --green: #27b548;
+  --red: #e9242d;
+  --font-display: 'Jua', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+  --font-body: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+  /* 흰 글자에 두르는 남색 테두리 */
+  --outline:
+    3px 0 0 var(--ink), -3px 0 0 var(--ink), 0 3px 0 var(--ink), 0 -3px 0 var(--ink),
+    2px 2px 0 var(--ink), -2px 2px 0 var(--ink), 2px -2px 0 var(--ink), -2px -2px 0 var(--ink),
+    3px 1px 0 var(--ink), -3px 1px 0 var(--ink), 3px -1px 0 var(--ink), -3px -1px 0 var(--ink),
+    1px 3px 0 var(--ink), -1px 3px 0 var(--ink), 1px -3px 0 var(--ink), -1px -3px 0 var(--ink);
+  --outline-thin:
+    2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 2px 0 var(--ink), 0 -2px 0 var(--ink),
+    1.5px 1.5px 0 var(--ink), -1.5px 1.5px 0 var(--ink), 1.5px -1.5px 0 var(--ink), -1.5px -1.5px 0 var(--ink);
+  color-scheme: light;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: #2a3052;
+  color: var(--ink);
+  font-family: var(--font-body);
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 
-  /* ===== HUD ===== */
-  #hud{display:flex;align-items:center;justify-content:space-between;gap:8px;
-    padding:10px 14px;background:var(--panel);box-shadow:0 2px 8px rgba(0,0,0,.4);z-index:5;}
-  #hud .left{display:flex;flex-direction:column;line-height:1.15;}
-  #hud .title{font-weight:800;font-size:15px;letter-spacing:.5px;}
-  #hud .title span{color:var(--accent);}
-  #hud .sub{font-size:11px;color:var(--muted);}
-  #hud .stats{display:flex;gap:14px;align-items:center;}
-  .stat{text-align:center;min-width:44px;}
-  .stat b{display:block;font-size:17px;font-weight:800;}
-  .stat small{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;}
-  #btnReset{background:#2a3645;color:var(--text);border:none;border-radius:10px;
-    padding:9px 12px;font-size:13px;font-weight:700;cursor:pointer;}
-  #btnReset:active{background:#374656;}
+/* 세로 화면 한 장: 넓은 화면에서는 가운데에 세로로 선다 */
+#app {
+  position: absolute; top: 0; bottom: 0; left: 50%;
+  width: min(100%, calc(100dvh * 0.62));
+  transform: translateX(-50%);
+  background: var(--sky);
+  overflow: hidden;
+}
+#scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#seam {
+  position: absolute; left: 0; right: 0; top: 43%; height: 7px; margin-top: -3.5px;
+  background: linear-gradient(#ffffff, #eceff5);
+  box-shadow: 0 3px 6px rgba(31, 36, 64, .3), 0 -1px 0 rgba(31, 36, 64, .12);
+  pointer-events: none;
+}
 
-  /* ===== canvas ===== */
-  #stage{flex:1;position:relative;overflow:hidden;background:#0d1219;}
-  canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none;}
+.outlined { color: #fff; text-shadow: var(--outline), 0 6px 0 rgba(31, 36, 64, .3); }
 
-  /* ===== controls ===== */
-  #controls{display:flex;justify-content:space-between;align-items:flex-end;
-    padding:14px 18px calc(16px + env(safe-area-inset-bottom));gap:10px;
-    background:linear-gradient(to top,rgba(0,0,0,.35),transparent);z-index:5;}
-  .pad{display:flex;gap:12px;}
-  .btn{width:72px;height:72px;border-radius:50%;border:none;position:relative;
-    background:radial-gradient(circle at 35% 30%, #37485c, #222c38);
-    color:var(--text);font-size:30px;font-weight:800;cursor:pointer;
-    box-shadow:0 5px 0 #141b24, 0 7px 14px rgba(0,0,0,.45);transition:transform .05s, box-shadow .05s;}
-  .btn:active,.btn.active{transform:translateY(4px);box-shadow:0 1px 0 #141b24,0 2px 6px rgba(0,0,0,.4);}
-  .btn.gas{background:radial-gradient(circle at 35% 30%, #5fd36f, #2f9d47);}
-  .btn.rev{background:radial-gradient(circle at 35% 30%, #ff8a6b, #d7572f);}
-  .btn small{position:absolute;bottom:-18px;left:0;right:0;font-size:10px;color:var(--muted);font-weight:600;}
+/* ── 위쪽: 둥근 버튼과 레벨 ── */
+#hud-top {
+  position: absolute; left: 0; right: 0; top: 0;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+#hud-top > button { pointer-events: auto; }
+#title { display: grid; justify-items: center; gap: 6px; min-width: 0; padding-top: 2px; }
+#level-no { font-family: var(--font-display); font-size: 34px; line-height: 1; letter-spacing: .5px; }
+#level-name { font-family: var(--font-display); font-size: 15px; line-height: 1; color: #fff; text-shadow: var(--outline-thin); }
+#status { display: flex; gap: 6px; margin-top: 1px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 27px; padding: 0 11px 0 7px;
+  border-radius: 999px; border: 2px solid #fff; background: rgba(31, 36, 64, .84);
+  box-shadow: 0 2px 0 rgba(31, 36, 64, .35);
+  color: #fff; font-family: var(--font-display); font-size: 16px; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.chip svg { width: 17px; height: 17px; }
+.chip[hidden] { display: none; }
 
-  /* ===== overlay ===== */
-  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-    background:rgba(8,12,18,.82);z-index:20;backdrop-filter:blur(3px);padding:20px;}
-  #overlay.hidden{display:none;}
-  .card{background:var(--panel);border-radius:20px;padding:28px 26px;max-width:360px;width:100%;
-    text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6);border:1px solid #2a3645;}
-  .card h1{margin:0 0 4px;font-size:26px;letter-spacing:.5px;}
-  .card h1 span{color:var(--accent);}
-  .card .emoji{font-size:54px;margin-bottom:6px;}
-  .card p{margin:6px 0 18px;color:var(--muted);font-size:14px;line-height:1.5;}
-  .card .keys{font-size:12px;color:var(--muted);margin-bottom:18px;line-height:1.7;}
-  .card .keys kbd{background:#2a3645;border-radius:5px;padding:2px 7px;font-family:inherit;color:var(--text);}
-  .cta{display:inline-block;background:var(--accent);color:#1b2430;border:none;border-radius:12px;
-    padding:14px 30px;font-size:17px;font-weight:800;cursor:pointer;letter-spacing:.5px;}
-  .cta:active{transform:translateY(2px);}
-  .cta.sub{background:#2a3645;color:var(--text);margin-top:10px;padding:11px 22px;font-size:14px;}
-  .stars{font-size:30px;letter-spacing:6px;margin:6px 0 2px;}
+.orb {
+  position: relative; width: 54px; height: 54px; flex: none; padding: 0; border-radius: 50%;
+  border: 3.5px solid #fff; color: #fff;
+  background: radial-gradient(circle at 50% 30%, #72c0ff 0%, #1f86f5 55%, #0c50c2 100%);
+  box-shadow: 0 0 0 2.5px #17398a, 0 5px 0 2.5px #17398a, 0 11px 14px rgba(20, 35, 90, .32), inset 0 -5px 8px rgba(0, 20, 90, .32);
+  display: grid; place-items: center;
+  transition: transform .06s;
+}
+.orb::before {
+  content: ''; position: absolute; left: 15%; right: 15%; top: 6%; height: 38%; border-radius: 50%;
+  background: linear-gradient(rgba(255, 255, 255, .7), rgba(255, 255, 255, 0)); pointer-events: none;
+}
+.orb:active { transform: translateY(4px); box-shadow: 0 0 0 2.5px #17398a, 0 1px 0 2.5px #17398a, inset 0 -5px 8px rgba(0, 20, 90, .32); }
+.orb svg { position: relative; width: 27px; height: 27px; filter: drop-shadow(0 2px 0 rgba(10, 40, 120, .6)); }
+#btn-sound .mute { display: none; }
+#btn-sound.off .wave { display: none; }
+#btn-sound.off .mute { display: inline; }
+
+/* ── 아래쪽: 도우미 버튼 ── */
+#hud-bottom {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: flex-end; justify-content: center; gap: 16px;
+  padding: 0 14px max(16px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+#hud-bottom > * { pointer-events: auto; }
+.boost {
+  position: relative; width: 78px; height: 78px; flex: none; padding: 0; border: 0; border-radius: 50%;
+  background: linear-gradient(#ffffff, #b3bbcc);
+  box-shadow: 0 0 0 2.5px var(--ink), 0 6px 0 2.5px var(--ink), 0 13px 16px rgba(31, 36, 64, .3);
+  transition: transform .06s;
+}
+.boost:active { transform: translateY(5px); box-shadow: 0 0 0 2.5px var(--ink), 0 1px 0 2.5px var(--ink); }
+.boost .disc {
+  position: absolute; inset: 6px; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 50% 26%, var(--hi), var(--mid) 58%, var(--lo));
+  box-shadow: inset 0 0 0 2px rgba(10, 15, 50, .28), inset 0 -7px 10px rgba(0, 0, 50, .28);
+  display: grid; place-items: center; padding-bottom: 12px;
+}
+.boost .disc::before {
+  content: ''; position: absolute; left: 13%; right: 13%; top: 5%; height: 40%; border-radius: 50%;
+  background: linear-gradient(rgba(255, 255, 255, .62), rgba(255, 255, 255, 0));
+}
+.boost .disc svg { position: relative; width: 32px; height: 32px; color: #fff; filter: drop-shadow(0 2px 0 rgba(10, 15, 50, .45)); }
+.boost .cap {
+  position: absolute; left: 0; right: 0; bottom: 10px; text-align: center;
+  font-family: var(--font-display); font-size: 13px; line-height: 1; color: #fff; text-shadow: var(--outline-thin);
+}
+.boost.blue { --hi: #6cbcff; --mid: #1f86f5; --lo: #0c4fbc; }
+.boost.green { --hi: #77e486; --mid: #27b548; --lo: #107a2a; }
+.boost.yellow { --hi: #ffe773; --mid: #ffc21a; --lo: #de8c00; }
+.boost:disabled { cursor: default; }
+.boost:disabled .disc { --hi: #c3c8d4; --mid: #9299ab; --lo: #6d7488; }
+.badge {
+  position: absolute; right: -5px; top: -7px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 14px;
+  background: radial-gradient(circle at 50% 28%, #8df07b, #2fb83c);
+  border: 2.5px solid #fff; box-shadow: 0 0 0 2px #1b6a25, 0 3px 0 2px #1b6a25;
+  color: #fff; font-family: var(--font-display); font-size: 17px; line-height: 23px; text-align: center;
+  text-shadow: 0 1.5px 0 #1b6a25; font-variant-numeric: tabular-nums;
+}
+.boost:disabled .badge { background: #9299ab; box-shadow: 0 0 0 2px #4f566b, 0 3px 0 2px #4f566b; text-shadow: none; }
+
+#tip {
+  position: absolute; left: 50%; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 100px);
+  transform: translateX(-50%); margin: 0;
+  width: max-content; max-width: min(92%, 400px); padding: 9px 16px 8px; border-radius: 18px;
+  background: #fff; border: 2.5px solid var(--ink); box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-display); font-size: 16px; line-height: 1.35; text-align: center; text-wrap: balance;
+  pointer-events: none;
+}
+#tip[hidden] { display: none; }
+#toast {
+  position: absolute; left: 50%; top: 47%;
+  transform: translate(-50%, 8px) scale(.96); opacity: 0;
+  width: max-content; max-width: 90%; padding: 9px 18px 8px; border-radius: 999px;
+  background: var(--ink); border: 2.5px solid #fff; color: #fff;
+  font-family: var(--font-display); font-size: 16px; text-align: center;
+  pointer-events: none; transition: opacity .16s, transform .16s;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+/* ── 버스 위 꼬리표 ── */
+.tag {
+  position: absolute; left: 0; top: 0; will-change: transform;
+  padding: 4px 10px 3px; border-radius: 999px; white-space: nowrap;
+  font-family: var(--font-display); font-size: 15px; line-height: 1.2;
+  border: 2.5px solid var(--ink); background: #fff; color: var(--ink);
+  box-shadow: 0 3px 0 var(--ink); font-variant-numeric: tabular-nums;
+}
+.tag-seat { border-color: var(--ink); }
+.tag-seat::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px var(--ink); vertical-align: 0; }
+.tag-go { background: var(--green); color: #fff; text-shadow: var(--outline-thin); padding-inline: 12px; }
+.tag-ask { background: var(--sun); }
+.tag-ask::after, .tag-alert::after {
+  content: ''; position: absolute; left: clamp(14px, calc(50% + var(--tx, 0px)), calc(100% - 14px)); bottom: -9px; width: 12px; height: 12px;
+  background: inherit; border-right: 2.5px solid var(--ink); border-bottom: 2.5px solid var(--ink);
+  transform: translateX(-50%) rotate(45deg); border-bottom-right-radius: 3px;
+}
+.tag-alert { background: var(--red); color: #fff; text-shadow: var(--outline-thin); animation: wiggle .5s ease-in-out infinite; }
+.tag-next { font-size: 12.5px; padding: 3px 8px 2px; box-shadow: 0 2px 0 var(--ink); }
+@keyframes wiggle { 0%, 100% { rotate: -4deg; } 50% { rotate: 4deg; } }
+
+/* ── 안내 카드 ── */
+#overlay {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  padding: 18px; background: rgba(24, 28, 56, .55);
+}
+#overlay[hidden] { display: none; }
+#card {
+  width: min(340px, 100%); max-height: 100%; overflow: auto;
+  border-radius: 30px; background: var(--paper); border: 3.5px solid var(--ink);
+  box-shadow: 0 9px 0 var(--ink), 0 30px 50px rgba(15, 20, 55, .5);
+  text-align: center;
+  animation: pop .3s cubic-bezier(.2, 1.5, .4, 1) both;
+}
+@keyframes pop { from { transform: scale(.82); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.ribbon {
+  margin: 0; padding: 17px 12px 14px; border-bottom: 3.5px solid var(--ink);
+  border-radius: 26px 26px 0 0;
+  background: linear-gradient(var(--r1), var(--r2));
+  font-family: var(--font-display); font-weight: 400; font-size: 36px; line-height: 1.05;
+  color: #fff; text-shadow: var(--outline), 0 6px 0 rgba(31, 36, 64, .28);
+  text-wrap: balance;
+}
+.ribbon small { display: block; margin-bottom: 7px; font-size: 15px; text-shadow: var(--outline-thin); }
+.ribbon.blue { --r1: #63b6ff; --r2: #1f86f5; }
+.ribbon.green { --r1: #6fe07f; --r2: #27b548; }
+.ribbon.red { --r1: #ff7a72; --r2: #e9242d; }
+.ribbon.yellow { --r1: #ffe36b; --r2: #ffb81a; }
+.card-body { padding: 16px 20px 20px; display: grid; gap: 14px; }
+.lead { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink-soft); text-wrap: pretty; }
+.lead b { color: var(--ink); }
+.hero { display: block; width: 100%; height: auto; border-radius: 18px; border: 2.5px solid var(--ink); background: #c6ccd9; }
+.rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; text-align: left; font-size: 14.5px; font-weight: 600; }
+.rules li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 14px; background: #eef1f7; }
+.rules i {
+  width: 26px; height: 26px; flex: none; border-radius: 50%; border: 2.5px solid var(--ink);
+  font-style: normal; font-family: var(--font-display); font-size: 15px; line-height: 21px; text-align: center; color: #fff;
+  text-shadow: var(--outline-thin);
+}
+.rules li:nth-child(1) i { background: var(--blue); }
+.rules li:nth-child(2) i { background: var(--sun); }
+.rules li:nth-child(3) i { background: var(--red); }
+.stars { display: flex; justify-content: center; gap: 6px; margin-top: 2px; }
+.stars svg { width: 58px; height: 58px; }
+.stars svg:nth-child(2) { width: 70px; height: 70px; margin-top: -8px; }
+.stars .on { fill: #ffc21a; animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
+.stars .on:nth-child(2) { animation-delay: .12s; }
+.stars .on:nth-child(3) { animation-delay: .24s; }
+.stars .off { fill: #d5dae6; }
+.btn {
+  position: relative; width: 100%; height: 58px; padding: 0 16px 2px; border-radius: 19px;
+  border: 3px solid var(--ink);
+  background: linear-gradient(#77e486, #27b548 62%, #1c9a3a);
+  box-shadow: 0 6px 0 var(--ink), inset 0 3px 0 rgba(255, 255, 255, .5);
+  font-family: var(--font-display); font-size: 25px; color: #fff; text-shadow: var(--outline-thin);
+  transition: transform .06s;
+}
+.btn:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink), inset 0 3px 0 rgba(255, 255, 255, .5); }
+.btn.sub {
+  height: 46px; font-size: 18px; color: var(--ink); text-shadow: none;
+  background: linear-gradient(#ffffff, #d7dce8); box-shadow: 0 5px 0 var(--ink), inset 0 2px 0 #fff;
+}
+.btn.sub:active { box-shadow: 0 1px 0 var(--ink); }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 8px; }
+.lv { padding: 0; border: 0; background: none; display: grid; gap: 5px; justify-items: center; min-width: 0; }
+.lv b {
+  width: 50px; height: 50px; border-radius: 50%; border: 3px solid var(--ink);
+  background: linear-gradient(#ffffff, #d2d8e5); box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-display); font-weight: 400; font-size: 23px; line-height: 44px;
+}
+.lv span { font-size: 11px; font-weight: 700; color: var(--ink-soft); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv.now b { background: linear-gradient(#ffe773, #ffb81a); }
+.lv.now span { color: var(--ink); }
+
+@media (max-width: 350px) {
+  .boost { width: 70px; height: 70px; }
+  #level-no { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #toast, .orb, .boost, .btn { transition: none; }
+  #card, .stars .on, .tag-alert { animation: none; }
+}
 </style>
 </head>
 <body>
 <div id="app">
-  <div id="hud">
-    <div class="left">
-      <div class="title">🚌 버스 <span>주차</span></div>
-      <div class="sub" id="levelName">레벨 1</div>
-    </div>
-    <div class="stats">
-      <div class="stat"><b id="statLevel">1</b><small>레벨</small></div>
-      <div class="stat"><b id="statCrash">0</b><small>충돌</small></div>
-      <button id="btnReset">↺ 다시</button>
-    </div>
-  </div>
+  <canvas id="scene" aria-label="위는 터미널, 아래는 주차장"></canvas>
+  <div id="seam" aria-hidden="true"></div>
+  <div id="labels" aria-hidden="true"></div>
 
-  <div id="stage">
-    <canvas id="game"></canvas>
-    <div id="overlay">
-      <div class="card">
-        <div class="emoji">🚌</div>
-        <h1>버스 <span>주차</span> 게임</h1>
-        <p>버스를 운전해서 노란 점선 주차 구역에 똑바로 세우세요.<br>벽과 다른 차에 부딪히지 않게!</p>
-        <div class="keys">
-          <b>조작법</b><br>
-          화면 버튼 또는 키보드<br>
-          <kbd>▲</kbd> 전진 · <kbd>▼</kbd> 후진 · <kbd>◀</kbd><kbd>▶</kbd> 핸들
-        </div>
-        <button class="cta" id="btnStart">게임 시작</button>
+  <header id="hud-top">
+    <button id="btn-restart" class="orb" aria-label="이 레벨 다시 시작">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M19.8 3.6v4.6h-4.6" fill="none"/></svg>
+    </button>
+    <div id="title">
+      <div id="level-no" class="outlined">레벨 1</div>
+      <div id="level-name"></div>
+      <div id="status" role="status">
+        <span class="chip" title="남은 손님">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="7" r="4.6"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0z"/></svg>
+          <b id="left-count">0</b>
+        </span>
+        <span class="chip" id="chip-bus" title="들어올 버스">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3.5h14a2.5 2.5 0 0 1 2.5 2.5v10.5a2 2 0 0 1-2 2H19V20a1.5 1.5 0 0 1-3 0v-1.5H8V20a1.5 1.5 0 0 1-3 0v-1.5h-.5a2 2 0 0 1-2-2V6A2.5 2.5 0 0 1 5 3.5zm0 3v5h14v-5zm1.8 9.9a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zm10.4 0a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8z" fill-rule="evenodd"/></svg>
+          <b id="bus-count">0</b>
+        </span>
       </div>
     </div>
-  </div>
+    <button id="btn-sound" class="orb" aria-label="소리 끄기" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="currentColor"/><path class="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+    </button>
+  </header>
 
-  <div id="controls">
-    <div class="pad" id="steerPad">
-      <button class="btn" data-k="left">◀</button>
-      <button class="btn" data-k="right">▶</button>
-    </div>
-    <div class="pad" id="gasPad">
-      <button class="btn rev" data-k="down">▼<small>후진</small></button>
-      <button class="btn gas" data-k="up">▲<small>전진</small></button>
-    </div>
-  </div>
+  <p id="tip" hidden></p>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <footer id="hud-bottom">
+    <button id="btn-hint" class="boost blue" aria-label="힌트">
+      <span class="disc"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.2a7 7 0 0 0-4.3 12.5c.8.7 1.3 1.4 1.3 2.3v.5h6V17c0-.9.5-1.6 1.3-2.3A7 7 0 0 0 12 2.2zM9.2 19h5.6v.7c0 1.2-1 2.1-2.2 2.1h-1.2c-1.200 0-2.2-.9-2.2-2.1z"/></svg></span>
+      <span class="cap">힌트</span>
+      <span class="badge" id="hint-count">3</span>
+    </button>
+    <button id="btn-slot" class="boost green" aria-label="슬롯 하나 더 열기">
+      <span class="disc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><rect x="5" y="2.8" width="14" height="18.4" rx="4.5" stroke-dasharray="4.2 3.4" stroke-width="2.2"/><path d="M12 8v8M8 12h8"/></svg></span>
+      <span class="cap">슬롯</span>
+      <span class="badge" id="slot-count">1</span>
+    </button>
+    <button id="btn-levels" class="boost yellow" aria-label="레벨 고르기">
+      <span class="disc"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="7.6" height="7.6" rx="2.2"/><rect x="13.4" y="3" width="7.6" height="7.6" rx="2.2"/><rect x="3" y="13.4" width="7.6" height="7.6" rx="2.2"/><rect x="13.4" y="13.4" width="7.6" height="7.6" rx="2.2"/></svg></span>
+      <span class="cap">레벨</span>
+    </button>
+  </footer>
+
+  <div id="overlay" hidden><div id="card" role="dialog" aria-modal="true"></div></div>
 </div>
-
-<script>
-(() => {
-'use strict';
-
-// ===================== 설정 =====================
-const WORLD = { w: 720, h: 1040 };          // 논리 좌표계
-const BUS   = { len: 104, wid: 42, wheelbase: 66 };
-const PHYS  = {
-  accel: 230, revAccel: 170, maxSpeed: 185, maxRev: 110,
-  engineBrake: 160, rollFriction: 95,
-  maxSteer: 0.62, steerSpeed: 3.0, steerReturn: 4.5,
-  crashBounce: 0.35
-};
-const PARK_ANGLE_TOL = 0.22;   // 라디안 (약 12.6도)
-const PARK_MARGIN   = 7;       // 주차칸 안쪽 여유
-
-// ===================== 레벨 =====================
-// bus: 시작 {x,y,a}, target: 주차칸 {x,y,w,h,a}, obs: 장애물 사각형들
-const LEVELS = [
-  { // 1 - 전진 주차 기본
-    name: "레벨 1 · 첫 주차",
-    bus: { x: 360, y: 880, a: -Math.PI/2 },
-    target: { x: 360, y: 190, w: 70, h: 150, a: 0 },
-    obs: [
-      { x: 210, y: 190, w: 70, h: 150 },
-      { x: 510, y: 190, w: 70, h: 150 },
-    ]
-  },
-  { // 2 - 수직 주차장
-    name: "레벨 2 · 주차장",
-    bus: { x: 150, y: 900, a: -Math.PI/2 },
-    target: { x: 430, y: 220, w: 70, h: 150, a: 0 },
-    obs: [
-      { x: 200, y: 220, w: 70, h: 150 },
-      { x: 320, y: 220, w: 70, h: 150 },
-      { x: 540, y: 220, w: 70, h: 150 },
-      { x: 320, y: 560, w: 480, h: 26 }, // 중앙 분리벽
-    ]
-  },
-  { // 3 - 평행 주차
-    name: "레벨 3 · 평행 주차",
-    bus: { x: 540, y: 520, a: Math.PI },
-    target: { x: 360, y: 760, w: 150, h: 62, a: 0 },
-    obs: [
-      { x: 170, y: 760, w: 150, h: 62 },  // 앞차
-      { x: 560, y: 760, w: 150, h: 62 },  // 뒷차
-      { x: 360, y: 300, w: 560, h: 26 },  // 위쪽 벽
-    ]
-  },
-  { // 4 - 좁은 통로
-    name: "레벨 4 · 좁은 통로",
-    bus: { x: 150, y: 920, a: -Math.PI/2 },
-    target: { x: 600, y: 150, w: 70, h: 150, a: 0 },
-    obs: [
-      { x: 310, y: 760, w: 26, h: 400 },  // 세로벽
-      { x: 470, y: 420, w: 26, h: 430 },  // 세로벽2
-      { x: 450, y: 150, w: 70, h: 150 },  // 옆차
-      { x: 600, y: 560, w: 240, h: 26 },  // 가로벽
-    ]
-  },
-  { // 5 - 후진 평행 주차
-    name: "레벨 5 · 후진 평행",
-    bus: { x: 220, y: 560, a: 0 },
-    target: { x: 540, y: 810, w: 150, h: 62, a: 0 },
-    obs: [
-      { x: 350, y: 810, w: 150, h: 62 },
-      { x: 360, y: 980, w: 620, h: 26 },
-      { x: 360, y: 250, w: 620, h: 26 },
-      { x: 180, y: 810, w: 70, h: 110 },
-    ]
-  },
-];
-
-// ===================== DOM / 캔버스 =====================
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-const stage = document.getElementById('stage');
-const overlay = document.getElementById('overlay');
-let scale = 1, ox = 0, oy = 0;
-
-function resize(){
-  const r = stage.getBoundingClientRect();
-  scale = Math.min(r.width / WORLD.w, r.height / WORLD.h);
-  const cw = Math.round(WORLD.w * scale), ch = Math.round(WORLD.h * scale);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-}
-window.addEventListener('resize', resize);
-
-// ===================== 상태 =====================
-const state = {
-  levelIdx: 0, crashes: 0, running: false,
-  bus: { x:0, y:0, a:0, v:0, steer:0 },
-  target: null, obstacles: [],
-  crashCooldown: 0, parkTimer: 0, won: false, lastT: 0
-};
-const input = { up:false, down:false, left:false, right:false };
-
-function loadLevel(i){
-  const L = LEVELS[i];
-  state.levelIdx = i;
-  state.bus = { x:L.bus.x, y:L.bus.y, a:L.bus.a, v:0, steer:0 };
-  state.target = { ...L.target };
-  state.obstacles = L.obs.map(o => ({...o}));
-  state.crashCooldown = 0; state.parkTimer = 0; state.won = false;
-  document.getElementById('statLevel').textContent = i + 1;
-  document.getElementById('levelName').textContent = L.name;
-  document.getElementById('statCrash').textContent = state.crashes;
-}
-
-// ===================== 기하 (OBB / SAT) =====================
-function busCorners(b){
-  const c = Math.cos(b.a), s = Math.sin(b.a);
-  const hl = BUS.len/2, hw = BUS.wid/2;
-  const pts = [[hl,hw],[hl,-hw],[-hl,-hw],[-hl,hw]];
-  return pts.map(([x,y]) => ({ x: b.x + x*c - y*s, y: b.y + x*s + y*c }));
-}
-function rectCorners(r){
-  // 축 정렬 사각형 (a 무시 - 현재 장애물/타깃은 축정렬)
-  const hw = r.w/2, hh = r.h/2;
-  return [
-    {x:r.x-hw,y:r.y-hh},{x:r.x+hw,y:r.y-hh},
-    {x:r.x+hw,y:r.y+hh},{x:r.x-hw,y:r.y+hh}
-  ];
-}
-function axesOf(pts){
-  const ax = [];
-  for(let i=0;i<pts.length;i++){
-    const p1 = pts[i], p2 = pts[(i+1)%pts.length];
-    const ex = p2.x-p1.x, ey = p2.y-p1.y;
-    const len = Math.hypot(ex,ey) || 1;
-    ax.push({x:-ey/len, y:ex/len});
-  }
-  return ax;
-}
-function overlapSAT(a, b){
-  const axes = axesOf(a).concat(axesOf(b));
-  for(const ax of axes){
-    let minA=Infinity,maxA=-Infinity,minB=Infinity,maxB=-Infinity;
-    for(const p of a){ const d=p.x*ax.x+p.y*ax.y; minA=Math.min(minA,d); maxA=Math.max(maxA,d); }
-    for(const p of b){ const d=p.x*ax.x+p.y*ax.y; minB=Math.min(minB,d); maxB=Math.max(maxB,d); }
-    if(maxA < minB || maxB < minA) return false;
-  }
-  return true;
-}
-function pointInRect(p, r){
-  return p.x >= r.x-r.w/2 && p.x <= r.x+r.w/2 && p.y >= r.y-r.h/2 && p.y <= r.y+r.h/2;
-}
-
-// ===================== 물리 업데이트 =====================
-function update(dt){
-  const b = state.bus;
-
-  // 가속 / 제동
-  if(input.up){
-    if(b.v < 0) b.v += PHYS.engineBrake*dt; else b.v += PHYS.accel*dt;
-  } else if(input.down){
-    if(b.v > 0) b.v -= PHYS.engineBrake*dt; else b.v -= PHYS.revAccel*dt;
-  } else {
-    // 자연 감속
-    const f = PHYS.rollFriction*dt;
-    if(b.v > 0) b.v = Math.max(0, b.v - f);
-    else if(b.v < 0) b.v = Math.min(0, b.v + f);
-  }
-  b.v = Math.max(-PHYS.maxRev, Math.min(PHYS.maxSpeed, b.v));
-
-  // 핸들
-  if(input.left)  b.steer = Math.max(-PHYS.maxSteer, b.steer - PHYS.steerSpeed*dt);
-  else if(input.right) b.steer = Math.min(PHYS.maxSteer, b.steer + PHYS.steerSpeed*dt);
-  else {
-    if(b.steer > 0) b.steer = Math.max(0, b.steer - PHYS.steerReturn*dt);
-    else if(b.steer < 0) b.steer = Math.min(0, b.steer + PHYS.steerReturn*dt);
-  }
-
-  // 자전거(앞바퀴 조향) 모델
-  const prev = { x:b.x, y:b.y, a:b.a };
-  b.a += (b.v / BUS.wheelbase) * Math.tan(b.steer) * dt;
-  b.x += Math.cos(b.a) * b.v * dt;
-  b.y += Math.sin(b.a) * b.v * dt;
-
-  // 충돌 판정
-  if(state.crashCooldown > 0) state.crashCooldown -= dt;
-  const corners = busCorners(b);
-  let hit = false;
-
-  // 월드 경계
-  for(const p of corners){
-    if(p.x < 0 || p.x > WORLD.w || p.y < 0 || p.y > WORLD.h){ hit = true; break; }
-  }
-  // 장애물
-  if(!hit){
-    for(const o of state.obstacles){
-      if(overlapSAT(corners, rectCorners(o))){ hit = true; break; }
-    }
-  }
-  if(hit){
-    // 되돌리고 튕김
-    b.x = prev.x; b.y = prev.y; b.a = prev.a;
-    b.v = -b.v * PHYS.crashBounce;
-    if(state.crashCooldown <= 0){
-      state.crashes++;
-      document.getElementById('statCrash').textContent = state.crashes;
-      state.crashCooldown = 0.5;
-      flash = 0.35;
-    }
-  }
-
-  // 주차 성공 판정
-  checkPark(dt);
-}
-
-let flash = 0;
-
-function checkPark(dt){
-  const b = state.bus, t = state.target;
-  const corners = busCorners(b);
-  // 네 모서리가 타깃 안 (여유 포함)
-  const inside = corners.every(p => pointInRect(p, { x:t.x, y:t.y, w:t.w+PARK_MARGIN*2, h:t.h+PARK_MARGIN*2 }));
-  // 정렬: 타깃 긴 방향에 버스 길이 방향이 맞는지 (양방향 허용)
-  const targetDir = (t.w >= t.h) ? 0 : Math.PI/2;
-  let da = Math.abs(normalizeAngle(b.a - targetDir));
-  da = Math.min(da, Math.abs(Math.PI - da));
-  const aligned = da < PARK_ANGLE_TOL;
-  const stopped = Math.abs(b.v) < 14;
-
-  if(inside && aligned && stopped){
-    state.parkTimer += dt;
-    if(state.parkTimer >= 0.45 && !state.won){
-      state.won = true;
-      win();
-    }
-  } else {
-    state.parkTimer = Math.max(0, state.parkTimer - dt*2);
-  }
-}
-function normalizeAngle(a){
-  while(a > Math.PI) a -= Math.PI*2;
-  while(a < -Math.PI) a += Math.PI*2;
-  return a;
-}
-
-// ===================== 그리기 =====================
-function draw(){
-  ctx.clearRect(0,0,WORLD.w,WORLD.h);
-
-  // 아스팔트
-  ctx.fillStyle = '#242d38';
-  ctx.fillRect(0,0,WORLD.w,WORLD.h);
-  // 바닥 격자
-  ctx.strokeStyle = 'rgba(255,255,255,.03)';
-  ctx.lineWidth = 2;
-  for(let x=0;x<=WORLD.w;x+=60){ ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,WORLD.h);ctx.stroke(); }
-  for(let y=0;y<=WORLD.h;y+=60){ ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(WORLD.w,y);ctx.stroke(); }
-
-  // 경계
-  ctx.strokeStyle = '#e4b43a';
-  ctx.lineWidth = 8;
-  ctx.setLineDash([24,16]);
-  ctx.strokeRect(4,4,WORLD.w-8,WORLD.h-8);
-  ctx.setLineDash([]);
-
-  // 주차 타깃
-  const t = state.target;
-  const glow = 0.5 + 0.5*Math.sin(performance.now()/300);
-  ctx.save();
-  ctx.translate(t.x,t.y);
-  const prog = Math.min(1, state.parkTimer/0.45);
-  ctx.fillStyle = `rgba(74,222,128,${0.10 + prog*0.28})`;
-  ctx.fillRect(-t.w/2,-t.h/2,t.w,t.h);
-  ctx.strokeStyle = `rgba(255,204,51,${0.6+0.4*glow})`;
-  ctx.lineWidth = 5;
-  ctx.setLineDash([16,12]);
-  ctx.strokeRect(-t.w/2,-t.h/2,t.w,t.h);
-  ctx.setLineDash([]);
-  ctx.fillStyle = `rgba(255,204,51,${0.5+0.5*glow})`;
-  ctx.font = 'bold 30px sans-serif';
-  ctx.textAlign='center'; ctx.textBaseline='middle';
-  ctx.fillText('P', 0, 0);
-  ctx.restore();
-
-  // 장애물 (다른 차 / 벽)
-  for(const o of state.obstacles){
-    const isCar = (Math.min(o.w,o.h) > 40);
-    if(isCar) drawCar(o); else drawWall(o);
-  }
-
-  // 버스
-  drawBus(state.bus);
-
-  // 충돌 플래시
-  if(flash > 0){
-    ctx.fillStyle = `rgba(248,113,113,${flash})`;
-    ctx.fillRect(0,0,WORLD.w,WORLD.h);
-  }
-}
-
-function drawWall(o){
-  ctx.fillStyle = '#39485a';
-  roundRect(o.x-o.w/2,o.y-o.h/2,o.w,o.h,5);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.06)';
-  roundRect(o.x-o.w/2,o.y-o.h/2,o.w,Math.min(8,o.h),5); ctx.fill();
-}
-function drawCar(o){
-  const vertical = o.h >= o.w;
-  ctx.save();
-  ctx.translate(o.x,o.y);
-  // 차체
-  ctx.fillStyle = '#5a6b80';
-  roundRect(-o.w/2,-o.h/2,o.w,o.h,10); ctx.fill();
-  // 창문
-  ctx.fillStyle = '#2c3a4c';
-  if(vertical){ roundRect(-o.w/2+6,-o.h/2+14,o.w-12,o.h-28,6); }
-  else { roundRect(-o.w/2+14,-o.h/2+6,o.w-28,o.h-12,6); }
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawBus(b){
-  ctx.save();
-  ctx.translate(b.x,b.y);
-  ctx.rotate(b.a);
-  const L = BUS.len, W = BUS.wid;
-  // 그림자
-  ctx.fillStyle = 'rgba(0,0,0,.35)';
-  roundRect(-L/2+3,-W/2+5,L,W,12); ctx.fill();
-  // 차체
-  const grad = ctx.createLinearGradient(0,-W/2,0,W/2);
-  grad.addColorStop(0,'#ffe08a'); grad.addColorStop(.5,'#ffcc33'); grad.addColorStop(1,'#e0a81f');
-  ctx.fillStyle = grad;
-  roundRect(-L/2,-W/2,L,W,12); ctx.fill();
-  // 지붕 라인
-  ctx.strokeStyle='rgba(255,255,255,.4)'; ctx.lineWidth=2;
-  ctx.beginPath(); ctx.moveTo(-L/2+10,0); ctx.lineTo(L/2-14,0); ctx.stroke();
-  // 창문들 (측면)
-  ctx.fillStyle='#2b3b50';
-  for(let i=0;i<4;i++){
-    const wx = -L/2 + 20 + i*18;
-    roundRect(wx,-W/2+6,12,8,2); ctx.fill();
-    roundRect(wx, W/2-14,12,8,2); ctx.fill();
-  }
-  // 앞유리 (진행방향 = +x)
-  ctx.fillStyle='#8fd3ff';
-  roundRect(L/2-14,-W/2+6,9,W-12,3); ctx.fill();
-  // 전조등
-  ctx.fillStyle='#fff7cc';
-  ctx.beginPath(); ctx.arc(L/2-3,-W/2+8,3.2,0,7); ctx.fill();
-  ctx.beginPath(); ctx.arc(L/2-3, W/2-8,3.2,0,7); ctx.fill();
-  // 후미등
-  const braking = (input.down || (input.up===false && Math.abs(b.v)<2));
-  ctx.fillStyle = braking ? '#ff5a5a' : '#c0392b';
-  ctx.beginPath(); ctx.arc(-L/2+3,-W/2+8,3,0,7); ctx.fill();
-  ctx.beginPath(); ctx.arc(-L/2+3, W/2-8,3,0,7); ctx.fill();
-  ctx.restore();
-}
-
-function roundRect(x,y,w,h,r){
-  r = Math.min(r, w/2, h/2);
-  ctx.beginPath();
-  ctx.moveTo(x+r,y);
-  ctx.arcTo(x+w,y,x+w,y+h,r);
-  ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r);
-  ctx.arcTo(x,y,x+w,y,r);
-  ctx.closePath();
-}
-
-// ===================== 루프 =====================
-function loop(t){
-  if(!state.running){ return; }
-  const dt = Math.min(0.033, (t - state.lastT)/1000 || 0);
-  state.lastT = t;
-  if(flash > 0) flash = Math.max(0, flash - dt*1.5);
-  if(!state.won) update(dt);
-  draw();
-  requestAnimationFrame(loop);
-}
-
-// ===================== 승리 / 오버레이 =====================
-function win(){
-  state.running = false;
-  const crashes = state.crashes;
-  let stars = 3;
-  if(crashes > 2) stars = 2;
-  if(crashes > 6) stars = 1;
-  const last = state.levelIdx >= LEVELS.length - 1;
-  const starStr = '★★★☆☆☆'.slice(0,0); // placeholder
-  const starsHtml = '★'.repeat(stars) + '☆'.repeat(3-stars);
-  overlay.classList.remove('hidden');
-  overlay.innerHTML = `<div class="card">
-    <div class="emoji">${last ? '🏆' : '🅿️'}</div>
-    <h1>${last ? '모든 레벨 <span>클리어!</span>' : '주차 <span>성공!</span>'}</h1>
-    <div class="stars" style="color:var(--accent)">${starsHtml}</div>
-    <p>${last ? '축하합니다! 당신은 버스 주차 마스터입니다 🚌' : `충돌 ${crashes}회로 깔끔하게 세웠어요.`}</p>
-    ${ last
-        ? `<button class="cta" id="ovNext">처음부터 다시</button>`
-        : `<button class="cta" id="ovNext">다음 레벨 →</button>
-           <br><button class="cta sub" id="ovRetry">이 레벨 다시</button>` }
-  </div>`;
-  const nextBtn = document.getElementById('ovNext');
-  nextBtn.onclick = () => {
-    if(last){ state.crashes = 0; loadLevel(0); }
-    else { loadLevel(state.levelIdx + 1); }
-    startRun();
-  };
-  const retry = document.getElementById('ovRetry');
-  if(retry) retry.onclick = () => { loadLevel(state.levelIdx); startRun(); };
-}
-
-function startRun(){
-  overlay.classList.add('hidden');
-  state.running = true;
-  state.won = false;
-  state.lastT = performance.now();
-  resize();
-  requestAnimationFrame(loop);
-}
-
-// ===================== 입력 =====================
-function bindButton(el){
-  const k = el.dataset.k;
-  const on = e => { e.preventDefault(); input[k] = true; el.classList.add('active'); };
-  const off = e => { e.preventDefault(); input[k] = false; el.classList.remove('active'); };
-  el.addEventListener('pointerdown', on);
-  el.addEventListener('pointerup', off);
-  el.addEventListener('pointerleave', off);
-  el.addEventListener('pointercancel', off);
-}
-document.querySelectorAll('.btn[data-k]').forEach(bindButton);
-
-const keyMap = { ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
-  w:'up', s:'down', a:'left', d:'right', W:'up', S:'down', A:'left', D:'right' };
-window.addEventListener('keydown', e => {
-  const k = keyMap[e.key]; if(k){ input[k] = true; e.preventDefault(); }
-});
-window.addEventListener('keyup', e => {
-  const k = keyMap[e.key]; if(k){ input[k] = false; e.preventDefault(); }
-});
-
-document.getElementById('btnStart').onclick = () => { loadLevel(0); state.crashes = 0; startRun(); };
-document.getElementById('btnReset').onclick = () => { loadLevel(state.levelIdx); if(!state.running) startRun(); };
-
-// 초기 렌더
-resize();
-loadLevel(0);
-draw();
-
-})();
-</script>
+<script src="./game.js" defer></script>
 </body>
 </html>

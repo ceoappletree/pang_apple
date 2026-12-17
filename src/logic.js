@@ -1,0 +1,592 @@
+// 버스 주차 게임 — 규칙 로직 (렌더링과 무관한 순수 모듈)
+//
+// 핵심 규칙
+//  1. 주차장에는 주차 칸이 그려져 있고, 일부 칸에는 버스가 서 있다.
+//  2. 주차된 버스를 탭하면 화살표 방향으로 나간다. 화살표 쪽 길에 다른 버스가 있으면 못 나간다.
+//  3. 나간 버스는 승차 슬롯에 서고, 대기줄 맨 앞 손님이 같은 색이면 탄다. 다 차면 떠난다.
+//  4. 버스가 한 대 떠나면 새 버스가 한 대 들어온다(레벨이 정한 순서). 타고 온 손님은 내려서 떠난다.
+//  5. 들어온 버스는 플레이어가 고른 칸에 선다. 화살표 쪽 길이 뚫린 칸에만 (후진으로) 들어갈 수 있다.
+//  6. 손님을 모두 태우면 클리어. 슬롯이 막히거나 들어온 버스가 설 칸이 없으면 실패.
+
+export const COLOR_KEYS = ['r', 'b', 'g', 'y', 'o', 'p', 'k', 'c'];
+export const DIR_VEC = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+export const DIR_AXIS = { U: 'v', D: 'v', L: 'h', R: 'h' };
+export const BOARD_INTERVAL = 0.075; // 손님 한 명이 타는 간격(초)
+export let BAY_RULE = 'hybrid';
+export function setBayRule(r) { BAY_RULE = r; }
+// 주차 진입 규칙: 'arrow' 화살표 쪽에서 후진으로만 / 'lane' 줄의 어느 쪽 끝에서든 / 'any' 빈 칸이면 어디든
+export let ENTRY_RULE = 'lane';
+export function setEntryRule(r) { ENTRY_RULE = r; }
+export const OPPOSITE = { U: 'D', D: 'U', L: 'R', R: 'L' };
+
+/** 버스 길이(칸) → 좌석 수 */
+export function capOf(len) {
+  return len === 2 ? 4 : len === 3 ? 8 : 12;
+}
+
+/** "r4 b8 y4" → ['r','r','r','r','b', ...] */
+export function expandQueue(spec) {
+  if (Array.isArray(spec)) return spec.slice();
+  const out = [];
+  for (const tok of spec.trim().split(/\s+/)) {
+    if (!tok) continue;
+    const color = tok[0];
+    const n = parseInt(tok.slice(1), 10);
+    if (!COLOR_KEYS.includes(color) || !(n > 0)) throw new Error('bad queue token: ' + tok);
+    for (let i = 0; i < n; i++) out.push(color);
+  }
+  return out;
+}
+
+/** ASCII 지도에서 주차 칸을 읽는다. 같은 글자가 이어진 곳이 칸 하나, '.'은 통로. */
+export function parseSpaces(map) {
+  const rows = map.length;
+  const cols = map[0].length;
+  const groups = new Map();
+  for (let r = 0; r < rows; r++) {
+    if (map[r].length !== cols) throw new Error('map rows must have equal length');
+    for (let c = 0; c < cols; c++) {
+      const ch = map[r][c];
+      if (ch === '.' || ch === ' ') continue;
+      if (!groups.has(ch)) groups.set(ch, []);
+      groups.get(ch).push([c, r]);
+    }
+  }
+  const spaces = [];
+  for (const [key, cells] of groups) {
+    const cs = cells.map((x) => x[0]);
+    const rs = cells.map((x) => x[1]);
+    const c0 = Math.min(...cs), c1 = Math.max(...cs);
+    const r0 = Math.min(...rs), r1 = Math.max(...rs);
+    let axis, len;
+    if (r0 === r1) { axis = 'h'; len = c1 - c0 + 1; }
+    else if (c0 === c1) { axis = 'v'; len = r1 - r0 + 1; }
+    else throw new Error(`space ${key} is not a straight run`);
+    if (len !== cells.length) throw new Error(`space ${key} is not contiguous`);
+    if (len < 2 || len > 3) throw new Error(`space ${key} must be 2 or 3 cells long`);
+    const idx = [];
+    for (let i = 0; i < len; i++) idx.push(axis === 'h' ? r0 * cols + c0 + i : (r0 + i) * cols + c0);
+    spaces.push({ id: spaces.length, key, c: c0, r: r0, len, axis, cells: idx });
+  }
+  return { spaces, cols, rows };
+}
+
+export class Game {
+  /**
+   * @param {object} def 레벨 정의
+   *   map: string[]            주차 칸 지도
+   *   slots: number            승차 슬롯 수
+   *   extra?: number           추가로 열 수 있는 슬롯 수
+   *   parked: [key,color,dir][]          처음부터 서 있는 버스
+   *   convoy: [color,len,dir,after][]    들어올 버스 (after = 그때까지 떠난 버스 수)
+   *   queue: string            대기줄 ("r4 b8 ...")
+   */
+  constructor(def) {
+    this.def = def;
+    if (!def) return; // clone()용
+    const { spaces, cols, rows } = parseSpaces(def.map);
+    this.W = cols;
+    this.H = rows;
+    this.spaces = spaces;
+    this.occ = new Int16Array(cols * rows).fill(-1);
+    this.buses = [];
+    this.slots = new Array(def.slots).fill(-1);
+    this.extraSlots = def.extra ?? 0;
+    this.queue = expandQueue(def.queue);
+    this.qHead = 0;
+    this.convoy = [];
+    this.convoyHead = 0;
+    this.departures = 0;
+    this.bay = -1;
+    this.dockSeq = 0;
+    this.status = 'playing';
+    this.failReason = null;
+    this.boardTimer = 0;
+    this.onEvent = null;
+    // 도착한 버스 처리 규칙: 'free' 언제 세워도 됨 / 'hybrid' 설 칸이 있으면 먼저 세워야 함 / 'strict' 반드시 바로 세워야 하고 칸이 없으면 실패
+    this.bayRule = def.bayRule ?? BAY_RULE;
+    this.entryRule = def.entryRule ?? ENTRY_RULE;
+
+    const byKey = new Map(spaces.map((s) => [s.key, s]));
+    for (const [key, color, dir] of def.parked) {
+      const sp = byKey.get(key);
+      if (!sp) throw new Error('unknown space ' + key);
+      if (DIR_AXIS[dir] !== sp.axis) throw new Error(`bus in ${key} has wrong axis`);
+      if (sp.cells.some((c) => this.occ[c] >= 0)) throw new Error(`space ${key} used twice`);
+      const id = this.buses.length;
+      this.buses.push({ id, color, len: sp.len, dir, cap: capOf(sp.len), seated: 0, state: 'parked', space: sp.id, slot: -1, dock: 0, after: 0 });
+      for (const c of sp.cells) this.occ[c] = id;
+    }
+    for (const [color, len, dir, after] of def.convoy ?? []) {
+      const id = this.buses.length;
+      this.buses.push({ id, color, len, dir, cap: capOf(len), seated: 0, state: 'convoy', space: -1, slot: -1, dock: 0, after: after ?? 0 });
+      this.convoy.push(id);
+    }
+  }
+
+  clone() {
+    const g = new Game(null);
+    g.def = this.def;
+    g.W = this.W; g.H = this.H;
+    g.spaces = this.spaces;
+    g.occ = this.occ.slice();
+    g.buses = this.buses.map((b) => ({ ...b }));
+    g.slots = this.slots.slice();
+    g.extraSlots = this.extraSlots;
+    g.queue = this.queue;
+    g.qHead = this.qHead;
+    g.convoy = this.convoy;
+    g.convoyHead = this.convoyHead;
+    g.departures = this.departures;
+    g.bay = this.bay;
+    g.dockSeq = this.dockSeq;
+    g.status = this.status;
+    g.failReason = this.failReason;
+    g.boardTimer = 0;
+    g.onEvent = null;
+    g.bayRule = this.bayRule;
+    g.entryRule = this.entryRule;
+    return g;
+  }
+
+  emit(type, data) {
+    if (this.onEvent) this.onEvent({ type, ...data });
+  }
+
+  // ───────────── 조회 ─────────────
+
+  /** 칸의 앞쪽(dir 방향)부터 주차장 끝까지의 셀 목록 */
+  rayCells(space, dir) {
+    const out = [];
+    const W = this.W, H = this.H;
+    if (dir === 'R') for (let x = space.c + space.len; x < W; x++) out.push(space.r * W + x);
+    else if (dir === 'L') for (let x = space.c - 1; x >= 0; x--) out.push(space.r * W + x);
+    else if (dir === 'D') for (let y = space.r + space.len; y < H; y++) out.push(y * W + space.c);
+    else for (let y = space.r - 1; y >= 0; y--) out.push(y * W + space.c);
+    return out;
+  }
+
+  /** 화살표 쪽 길 검사 → { blocker: 막는 버스 id(-1이면 뚫림), dist: 막히기 전까지 빈 셀 수 } */
+  rayInfo(space, dir, ignoreBus = -1) {
+    const ray = this.rayCells(space, dir);
+    for (let i = 0; i < ray.length; i++) {
+      const o = this.occ[ray[i]];
+      if (o >= 0 && o !== ignoreBus) return { blocker: o, dist: i, length: ray.length };
+    }
+    return { blocker: -1, dist: ray.length, length: ray.length };
+  }
+
+  exitInfo(bus) {
+    return this.rayInfo(this.spaces[bus.space], bus.dir, bus.id);
+  }
+
+  isSpaceFree(space) {
+    for (const c of space.cells) if (this.occ[c] >= 0) return false;
+    return true;
+  }
+
+  fits(bus, space) {
+    return space.len === bus.len && space.axis === DIR_AXIS[bus.dir];
+  }
+
+  /**
+   * 버스가 이 칸에 들어갈 수 있는지 검사.
+   * → { ok, via: 'front'(화살표 쪽에서 후진) | 'back'(뒤쪽에서 전진) | 'any', reason, blocker, exitBlocker }
+   *   reason: 'shape' 모양이 다름 / 'occupied' / 'path' 들어갈 길이 막힘 / 'deadlock' 세우면 서로 영영 못 나감
+   */
+  entryInfo(bus, space) {
+    if (!this.fits(bus, space)) return { ok: false, reason: 'shape' };
+    if (!this.isSpaceFree(space)) return { ok: false, reason: 'occupied' };
+    const front = this.rayInfo(space, bus.dir);
+    let via = null;
+    let blocker = -1;
+    if (this.entryRule === 'any') via = 'any';
+    else if (front.blocker < 0) via = 'front';
+    else if (this.entryRule === 'lane') {
+      const back = this.rayInfo(space, OPPOSITE[bus.dir]);
+      if (back.blocker < 0) via = 'back';
+      else blocker = front.dist <= back.dist ? front.blocker : back.blocker;
+    } else blocker = front.blocker;
+    if (!via) return { ok: false, reason: 'path', blocker };
+    if (front.blocker >= 0 && this._wouldDeadlock(bus, space)) return { ok: false, reason: 'deadlock', blocker: front.blocker };
+    return { ok: true, via, exitBlocker: front.blocker };
+  }
+
+  /** 이 칸에 세우면 "서로가 서로를 막는" 고리가 생기는가 */
+  _wouldDeadlock(bus, space) {
+    const occ = this.occ;
+    for (const c of space.cells) occ[c] = bus.id;
+    const seen = new Set();
+    const stack = [];
+    const pushBlockers = (sp, dir, self) => {
+      for (const c of this.rayCells(sp, dir)) {
+        const o = occ[c];
+        if (o >= 0 && o !== self && !seen.has(o)) { seen.add(o); stack.push(o); }
+      }
+    };
+    pushBlockers(space, bus.dir, bus.id);
+    let cycle = false;
+    while (stack.length) {
+      const id = stack.pop();
+      if (id === bus.id) { cycle = true; break; }
+      const o = this.buses[id];
+      if (o.space < 0) continue;
+      // 새 버스의 칸이 o의 길 위에 있으면 o → 새 버스
+      const ray = this.rayCells(this.spaces[o.space], o.dir);
+      for (const c of ray) {
+        const x = occ[c];
+        if (x === bus.id) { cycle = true; break; }
+        if (x >= 0 && x !== id && !seen.has(x)) { seen.add(x); stack.push(x); }
+      }
+      if (cycle) break;
+    }
+    for (const c of space.cells) occ[c] = -1;
+    return cycle;
+  }
+
+  /** 대기 중인(도착한) 버스가 들어갈 수 있는 칸 id 목록 */
+  eligibleSpaces(bus) {
+    const out = [];
+    for (const sp of this.spaces) if (this.entryInfo(bus, sp).ok) out.push(sp.id);
+    return out;
+  }
+
+  /** 모양은 맞고 비어 있지만 못 들어가는 칸 → [{space, reason, blocker}] */
+  blockedSpaces(bus) {
+    const out = [];
+    for (const sp of this.spaces) {
+      const info = this.entryInfo(bus, sp);
+      if (!info.ok && (info.reason === 'path' || info.reason === 'deadlock')) out.push({ space: sp.id, reason: info.reason, blocker: info.blocker });
+    }
+    return out;
+  }
+
+  freeSlot() {
+    return this.slots.indexOf(-1);
+  }
+
+  bayBus() {
+    return this.bay >= 0 ? this.buses[this.bay] : null;
+  }
+
+  remainingPassengers() {
+    return this.queue.length - this.qHead;
+  }
+
+  /** 아직 들어오지 않은 버스들 */
+  upcoming() {
+    const out = [];
+    for (let i = this.convoyHead; i < this.convoy.length; i++) out.push(this.buses[this.convoy[i]]);
+    return out;
+  }
+
+  /** 도착한 버스를 먼저 세워야 해서, 지금은 다른 버스를 내보낼 수 없는가 */
+  mustParkFirst() {
+    const bay = this.bayBus();
+    if (!bay || this.bayRule === 'free') return false;
+    if (bay.state === 'arriving') return true;
+    if (bay.state !== 'bay') return false;
+    if (this.bayRule === 'strict') return true;
+    return this.eligibleSpaces(bay).length > 0;
+  }
+
+  // ───────────── 플레이어 행동 ─────────────
+
+  /** 주차된 버스를 탭: 나갈 수 있으면 슬롯으로 보낸다 */
+  tapBus(id) {
+    const b = this.buses[id];
+    if (this.status !== 'playing' || !b || b.state !== 'parked') return { ok: false, reason: 'state' };
+    if (this.mustParkFirst()) {
+      this.emit('parkFirst', { id, bay: this.bay });
+      return { ok: false, reason: 'parkFirst' };
+    }
+    const info = this.exitInfo(b);
+    if (info.blocker >= 0) {
+      this.emit('bump', { id, blocker: info.blocker, dist: info.dist });
+      return { ok: false, reason: 'blocked', blocker: info.blocker };
+    }
+    const s = this.freeSlot();
+    if (s < 0) {
+      this.emit('noSlot', { id });
+      return { ok: false, reason: 'noSlot' };
+    }
+    const sp = this.spaces[b.space];
+    for (const c of sp.cells) this.occ[c] = -1;
+    const from = b.space;
+    b.space = -1;
+    b.state = 'toSlot';
+    b.slot = s;
+    this.slots[s] = id;
+    this.emit('exit', { id, slot: s, space: from, dist: info.dist });
+    return { ok: true };
+  }
+
+  /** 빈 칸을 탭: 도착해 기다리는 버스를 그 칸에 세운다 */
+  tapSpace(spaceId) {
+    const b = this.bayBus();
+    if (this.status !== 'playing' || !b || b.state !== 'bay') return { ok: false, reason: 'noBus' };
+    const sp = this.spaces[spaceId];
+    if (!sp) return { ok: false, reason: 'occupied' };
+    const info = this.entryInfo(b, sp);
+    if (!info.ok) {
+      if (info.reason !== 'occupied') this.emit('parkDenied', { id: b.id, space: spaceId, reason: info.reason, blocker: info.blocker ?? -1 });
+      return { ok: false, reason: info.reason, blocker: info.blocker };
+    }
+    for (const c of sp.cells) this.occ[c] = b.id;
+    b.space = spaceId;
+    b.state = 'parking';
+    this.emit('park', { id: b.id, space: spaceId, via: info.via });
+    return { ok: true };
+  }
+
+  /** 잠긴 슬롯 하나를 연다 */
+  unlockSlot() {
+    if (this.status !== 'playing' || this.extraSlots <= 0) return false;
+    this.extraSlots--;
+    this.slots.push(-1);
+    this.emit('slotUnlocked', { index: this.slots.length - 1 });
+    return true;
+  }
+
+  // ───────────── 화면(또는 즉시 진행기)이 알려주는 완료 시점 ─────────────
+
+  start() {
+    this._checkArrival();
+    this.checkEnd();
+  }
+
+  busDocked(id) {
+    const b = this.buses[id];
+    if (b.state !== 'toSlot') return;
+    b.state = 'docked';
+    b.dock = ++this.dockSeq;
+    this.emit('docked', { id, slot: b.slot });
+    this.checkEnd();
+  }
+
+  /** 다 찬 버스가 출발하기 시작했다 → 다음 버스가 들어올 차례 */
+  departStarted(id) {
+    const b = this.buses[id];
+    if (b.state !== 'leaving' || b.counted) return;
+    b.counted = true;
+    this.departures++;
+    this.emit('departed', { id });
+    this._checkArrival();
+  }
+
+  /** 다 찬 버스가 슬롯을 비웠다 */
+  slotCleared(id) {
+    const b = this.buses[id];
+    if (b.state !== 'leaving') return;
+    this.departStarted(id);
+    this.slots[b.slot] = -1;
+    b.slot = -1;
+    b.state = 'gone';
+    this.checkEnd();
+  }
+
+  /** 도착한 버스의 손님이 다 내렸다 */
+  arrivalReady(id) {
+    const b = this.buses[id];
+    if (b.state !== 'arriving') return;
+    b.state = 'bay';
+    this.emit('bayReady', { id });
+    this.checkEnd();
+  }
+
+  /** 주차하러 떠난 버스가 하차장을 비웠다 */
+  bayCleared(id) {
+    if (this.bay !== id) return;
+    this.bay = -1;
+    this._checkArrival();
+  }
+
+  /** 버스가 칸에 다 들어갔다 */
+  parked(id) {
+    const b = this.buses[id];
+    if (b.state !== 'parking') return;
+    b.state = 'parked';
+    this.emit('parked', { id, space: b.space });
+    this.checkEnd();
+  }
+
+  _checkArrival() {
+    if (this.bay >= 0 || this.convoyHead >= this.convoy.length) return;
+    const b = this.buses[this.convoy[this.convoyHead]];
+    if (b.after > this.departures) return;
+    this.convoyHead++;
+    this.bay = b.id;
+    b.state = 'arriving';
+    this.emit('arrive', { id: b.id });
+  }
+
+  // ───────────── 승차 ─────────────
+
+  /** 맨 앞 손님이 탈 수 있는 버스(같은 색, 빈 좌석, 먼저 도착한 순) */
+  boardingBus() {
+    if (this.qHead >= this.queue.length) return null;
+    const color = this.queue[this.qHead];
+    let best = null;
+    for (const id of this.slots) {
+      if (id < 0) continue;
+      const b = this.buses[id];
+      if (b.state !== 'docked' || b.color !== color || b.seated >= b.cap) continue;
+      if (!best || b.dock < best.dock) best = b;
+    }
+    return best;
+  }
+
+  boardOne() {
+    const b = this.boardingBus();
+    if (!b) return false;
+    const passenger = this.qHead++;
+    b.seated++;
+    this.emit('board', { passenger, id: b.id, seated: b.seated });
+    if (b.seated >= b.cap) {
+      b.state = 'leaving';
+      this.emit('full', { id: b.id, slot: b.slot });
+    }
+    return true;
+  }
+
+  /** 실시간 진행: 일정 간격으로 한 명씩 태운다 */
+  tick(dt) {
+    if (this.status !== 'playing') return;
+    this.boardTimer += dt;
+    let guard = 0;
+    while (this.boardTimer >= BOARD_INTERVAL && guard++ < 8) {
+      if (this.boardOne()) this.boardTimer -= BOARD_INTERVAL;
+      else { this.boardTimer = BOARD_INTERVAL; break; }
+    }
+  }
+
+  // ───────────── 승패 ─────────────
+
+  hasTransient() {
+    for (const b of this.buses) {
+      if (b.state === 'toSlot' || b.state === 'leaving' || b.state === 'arriving' || b.state === 'parking') return true;
+    }
+    return false;
+  }
+
+  canAnyExit() {
+    for (const b of this.buses) {
+      if (b.state === 'parked' && this.exitInfo(b).blocker < 0) return true;
+    }
+    return false;
+  }
+
+  checkEnd() {
+    if (this.status !== 'playing') return;
+    if (this.qHead >= this.queue.length && this.buses.every((b) => b.state === 'gone')) {
+      this.status = 'won';
+      this.emit('win', {});
+      return;
+    }
+    if (this.hasTransient() || this.boardingBus()) return;
+    const slotFree = this.freeSlot() >= 0;
+    const canUnlock = this.extraSlots > 0;
+    const bay = this.bayBus();
+    const bayStuck = !!bay && bay.state === 'bay' && this.eligibleSpaces(bay).length === 0;
+    const canPark = !!bay && bay.state === 'bay' && !bayStuck;
+    if (bayStuck && this.bayRule === 'strict') return this._lose('parking');
+    // 슬롯이 꽉 찼고 아무도 탈 수 없으면, 주차로는 풀리지 않는다
+    if (!slotFree && !canUnlock) return this._lose(bayStuck ? 'parking' : 'slots');
+    const canExit = this.canAnyExit();
+    if (canPark || canExit) return;
+    this._lose(bayStuck ? 'parking' : 'slots');
+  }
+
+  _lose(reason) {
+    this.status = 'lost';
+    this.failReason = reason;
+    this.emit('lose', { reason });
+  }
+
+  // ───────────── 즉시 진행 (솔버·검증용) ─────────────
+
+  /** 애니메이션 없이 결과가 안정될 때까지 진행 */
+  settle() {
+    let changed = true;
+    let guard = 0;
+    while (changed && guard++ < 10000) {
+      changed = false;
+      for (const b of this.buses) {
+        if (b.state === 'toSlot') { this.busDocked(b.id); changed = true; }
+      }
+      while (this.boardOne()) changed = true;
+      for (const b of this.buses) {
+        if (b.state === 'leaving') { this.slotCleared(b.id); changed = true; }
+      }
+      const bay = this.bayBus();
+      if (bay && bay.state === 'arriving') { this.arrivalReady(bay.id); changed = true; }
+      for (const b of this.buses) {
+        if (b.state === 'parking') { this.bayCleared(b.id); this.parked(b.id); changed = true; }
+      }
+    }
+    this.checkEnd();
+  }
+
+  /** 지금 둘 수 있는 수 목록: {t:'bus',id} | {t:'space',id} */
+  legalMoves() {
+    const moves = [];
+    if (this.status !== 'playing') return moves;
+    const bay = this.bayBus();
+    if (bay && bay.state === 'bay') for (const s of this.eligibleSpaces(bay)) moves.push({ t: 'space', id: s });
+    if (this.freeSlot() >= 0 && !this.mustParkFirst()) {
+      for (const b of this.buses) {
+        if (b.state === 'parked' && this.exitInfo(b).blocker < 0) moves.push({ t: 'bus', id: b.id });
+      }
+    }
+    return moves;
+  }
+
+  apply(move) {
+    const res = move.t === 'bus' ? this.tapBus(move.id) : this.tapSpace(move.id);
+    this.settle();
+    return res;
+  }
+
+  /** 탐색용 상태 키 */
+  key() {
+    let k = this.qHead + '|' + this.departures + '|' + this.slots.length + '|';
+    const docked = [];
+    for (const b of this.buses) {
+      if (b.state === 'parked') k += 'p' + b.space + ',';
+      else if (b.state === 'docked') { docked.push(b); k += 'd' + b.seated + ','; }
+      else if (b.state === 'bay') k += 'b,';
+      else if (b.state === 'gone') k += 'g,';
+      else k += 'c,';
+    }
+    if (docked.length > 1) {
+      docked.sort((a, b) => a.dock - b.dock);
+      k += '|' + docked.map((b) => b.id).join('.');
+    }
+    return k;
+  }
+}
+
+/** 레벨 정의의 기본 정합성 검사. 문제가 있으면 메시지 배열을 돌려준다. */
+export function validateLevel(def) {
+  const problems = [];
+  let g;
+  try { g = new Game(def); } catch (e) { return [String(e.message || e)]; }
+  const seats = {};
+  for (const b of g.buses) seats[b.color] = (seats[b.color] || 0) + b.cap;
+  const people = {};
+  for (const c of g.queue) people[c] = (people[c] || 0) + 1;
+  for (const c of new Set([...Object.keys(seats), ...Object.keys(people)])) {
+    if ((seats[c] || 0) !== (people[c] || 0)) problems.push(`color ${c}: seats ${seats[c] || 0} != passengers ${people[c] || 0}`);
+  }
+  for (const b of g.buses) {
+    if (b.state !== 'convoy') continue;
+    if (!g.spaces.some((sp) => g.fits(b, sp))) problems.push(`convoy bus ${b.color}/${b.len}/${b.dir} fits no space`);
+  }
+  let prev = 0;
+  for (const id of g.convoy) {
+    const a = g.buses[id].after;
+    if (a < prev) problems.push('convoy "after" must not decrease');
+    prev = a;
+  }
+  return problems;
+}
