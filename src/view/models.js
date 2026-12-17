@@ -96,17 +96,29 @@ export function flatCross(size, t) {
 }
 
 // ───────────── 버스 ─────────────
+// 차량이 수십 대가 되어도 가볍도록, 버스 한 대를 메시 두 개로 그린다:
+//   도장(차체·아래 띠·지붕·화살표 테두리) = 버스 색의 명암 세 가지를 꼭짓점 색으로
+//   부품(유리·바퀴·등·흰 화살표)          = 모든 버스가 같은 재질을 함께 쓴다
 
-const busGeoCache = new Map();
+/** 지오메트리 전체에 한 가지 꼭짓점 색을 입힌다 */
+function tint(geo, color) {
+  const c = color.isColor ? color : new THREE.Color(color);
+  const n = geo.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
 
-/** 길이(칸)에 따른 버스 부품 지오메트리. 차체 앞 = +X, 바닥 y = 0 */
-export function busGeometry(len) {
-  if (busGeoCache.has(len)) return busGeoCache.get(len);
+const partCache = new Map();
+/** 길이(칸)에 따른 버스 부품. 차체 앞 = +X, 바닥 y = 0 */
+function busParts(len) {
+  if (partCache.has(len)) return partCache.get(len);
   const L = busLength(len), W = G.busW, H = G.busH, Y = G.busY;
   const cy = Y + H / 2;
   const top = Y + H;
 
-  // 차체 + 창틀 기둥 (버스 색)
+  // 차체 + 창틀 기둥
   const body = [part(new RoundedBoxGeometry(L, H, W, 6, 0.17), 0, cy, 0)];
   const winY = Y + H * 0.615, winH = 0.2;
   const sideLen = L - 0.5;
@@ -115,29 +127,30 @@ export function busGeometry(len) {
     const x = -sideLen / 2 + (sideLen * i) / nWin - 0.02;
     for (const s of [-1, 1]) body.push(part(new THREE.BoxGeometry(0.055, winH + 0.03, 0.03), x, winY, s * (W / 2 - 0.002)));
   }
-
-  // 아래쪽 띠 · 범퍼 (버스 색보다 어둡게)
+  // 아래쪽 띠
   const skirt = [part(new RoundedBoxGeometry(L + 0.014, 0.17, W + 0.014, 4, 0.075), 0, Y + 0.09, 0)];
-
-  // 지붕 판 (버스 색보다 밝게)
+  // 지붕 판 (+ 긴 버스는 에어컨)
   const roofL = L - 0.34, roofW = W - 0.22;
   const roof = [part(new RoundedBoxGeometry(roofL, 0.07, roofW, 4, 0.03), -0.02, top + 0.006, 0)];
-  if (len === 3) roof.push(part(new RoundedBoxGeometry(0.34, 0.07, 0.36, 3, 0.03), -roofL / 2 + 0.2, top + 0.05, 0)); // 에어컨
+  if (len === 3) roof.push(part(new RoundedBoxGeometry(0.34, 0.07, 0.36, 3, 0.03), -roofL / 2 + 0.2, top + 0.05, 0));
+  // 화살표 (흰색) + 테두리
+  const arrowLen = len === 2 ? 0.84 : 1.42;
+  const ax = len === 3 ? 0.14 : -0.02;
+  const arrowEdge = part(flatArrow(arrowLen, 0.4, 0.035), ax, top + 0.046, 0);
+  const arrow = part(flatArrow(arrowLen, 0.4), ax, top + 0.05, 0);
 
   // 유리
   const glass = [];
   for (const s of [-1, 1]) glass.push(part(new THREE.BoxGeometry(sideLen, winH, 0.02), -0.02, winY, s * (W / 2 - 0.006)));
   glass.push(part(new RoundedBoxGeometry(0.03, winH + 0.07, W - 0.22, 3, 0.012), L / 2 - 0.012, winY - 0.012, 0));
   glass.push(part(new RoundedBoxGeometry(0.03, winH + 0.01, W - 0.28, 3, 0.012), -L / 2 + 0.012, winY, 0));
-
-  // 바퀴 (타이어 + 휠)
+  // 바퀴
   const tires = [], hubs = [];
   const axles = len === 2 ? [L / 2 - 0.37, -L / 2 + 0.37] : [L / 2 - 0.42, -L / 2 + 0.74, -L / 2 + 0.38];
   for (const x of axles) for (const s of [-1, 1]) {
-    tires.push(part(new THREE.CylinderGeometry(0.145, 0.145, 0.12, 18), x, 0.145, s * (W / 2 - 0.045), Math.PI / 2, 0, 0));
-    hubs.push(part(new THREE.CylinderGeometry(0.075, 0.075, 0.13, 12), x, 0.145, s * (W / 2 - 0.045), Math.PI / 2, 0, 0));
+    tires.push(part(new THREE.CylinderGeometry(0.145, 0.145, 0.12, 14), x, 0.145, s * (W / 2 - 0.045), Math.PI / 2, 0, 0));
+    hubs.push(part(new THREE.CylinderGeometry(0.075, 0.075, 0.13, 10), x, 0.145, s * (W / 2 - 0.045), Math.PI / 2, 0, 0));
   }
-
   // 전조등 · 후미등
   const lights = [], tails = [];
   for (const s of [-1, 1]) {
@@ -145,90 +158,66 @@ export function busGeometry(len) {
     tails.push(part(new RoundedBoxGeometry(0.03, 0.065, 0.11, 2, 0.012), -L / 2 + 0.006, Y + 0.24, s * (W / 2 - 0.15)));
   }
 
-  // 지붕 화살표 (흰색) + 테두리 (어두운 버스 색)
-  const arrowLen = len === 2 ? 0.84 : 1.42;
-  const ax = len === 3 ? 0.14 : -0.02;
-  const arrow = flatArrow(arrowLen, 0.4);
-  arrow.translate(ax, top + 0.05, 0);
-  const arrowEdge = flatArrow(arrowLen, 0.4, 0.035);
-  arrowEdge.translate(ax, top + 0.046, 0);
-
-  const out = {
-    body: merge(body), skirt: merge(skirt), roof: merge(roof), glass: merge(glass),
-    tires: merge(tires), hubs: merge(hubs), lights: merge(lights), tails: merge(tails),
-    arrow, arrowEdge, length: L, top: top + 0.06,
-  };
-  busGeoCache.set(len, out);
+  const details = merge([
+    ...glass.map((g) => tint(g, SCENE.glass)), ...tires.map((g) => tint(g, SCENE.tire)), ...hubs.map((g) => tint(g, SCENE.hub)),
+    ...lights.map((g) => tint(g, SCENE.cream)), ...tails.map((g) => tint(g, SCENE.tail)), tint(arrow, 0xffffff),
+  ]);
+  const out = { body: merge(body), skirt: merge(skirt), roof: merge(roof), arrowEdge, details, length: L, top: top + 0.06 };
+  partCache.set(len, out);
   return out;
+}
+
+const paintedCache = new Map();
+/** 색과 길이에 따른 도장 지오메트리 (같은 버스끼리 함께 쓴다) */
+function paintedGeometry(colorKey, len) {
+  const key = colorKey + len;
+  if (paintedCache.has(key)) return paintedCache.get(key);
+  const p = busParts(len);
+  const base = new THREE.Color(PALETTE[colorKey]);
+  const geo = merge([
+    tint(p.body.clone(), base),
+    tint(p.skirt.clone(), base.clone().multiplyScalar(0.62)),
+    tint(p.roof.clone(), base.clone().offsetHSL(0, 0, 0.035)),
+    tint(p.arrowEdge.clone(), base.clone().multiplyScalar(0.5)),
+  ]);
+  paintedCache.set(key, geo);
+  return geo;
 }
 
 const shared = {};
 function sharedMaterials() {
-  if (shared.glass) return shared;
-  shared.glass = new THREE.MeshPhysicalMaterial({ color: SCENE.glass, roughness: 0.15, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.1, envMap: ENV, envMapIntensity: 0.55 });
-  shared.tires = new THREE.MeshStandardMaterial({ color: SCENE.tire, roughness: 0.75 });
-  shared.hubs = new THREE.MeshStandardMaterial({ color: SCENE.hub, roughness: 0.4, metalness: 0.2, envMap: ENV, envMapIntensity: 0.4 });
-  shared.lights = new THREE.MeshStandardMaterial({ color: SCENE.cream, roughness: 0.3, emissive: SCENE.cream, emissiveIntensity: 0.45 });
-  shared.tails = new THREE.MeshStandardMaterial({ color: SCENE.tail, roughness: 0.3, emissive: SCENE.tail, emissiveIntensity: 0.3 });
-  shared.arrow = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.3 });
+  if (shared.details) return shared;
+  shared.paint = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.36, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.2, envMap: ENV, envMapIntensity: 0.22 });
+  shared.details = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.05, envMap: ENV, envMapIntensity: 0.35 });
   shared.blob = new THREE.MeshBasicMaterial({ map: blobTexture(), color: 0x161b36, transparent: true, opacity: 0.4, depthWrite: false });
   return shared;
 }
 
-const paintCache = new Map();
-/** 색깔별 도장(차체·띠·지붕·화살표 테두리) — 같은 색 버스끼리 함께 쓴다 */
-function paint(colorKey) {
-  if (paintCache.has(colorKey)) return paintCache.get(colorKey);
-  const base = new THREE.Color(PALETTE[colorKey]);
-  const gloss = { roughness: 0.36, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.2, envMap: ENV, envMapIntensity: 0.22 };
-  const p = {
-    skirt: new THREE.MeshPhysicalMaterial({ ...gloss, color: base.clone().multiplyScalar(0.62) }),
-    roof: new THREE.MeshPhysicalMaterial({ ...gloss, color: base.clone().offsetHSL(0, 0, 0.035) }),
-    edge: new THREE.MeshStandardMaterial({ color: base.clone().multiplyScalar(0.5), roughness: 0.6 }),
-    gloss,
-    base,
-  };
-  paintCache.set(colorKey, p);
-  return p;
-}
-
 /** 버스 한 대 (Group). userData.inner 에 흔들림·찌그러짐 연출을 준다 */
 export function makeBus(colorKey, len) {
-  const geo = busGeometry(len);
+  const parts = busParts(len);
   const mats = sharedMaterials();
-  const pt = paint(colorKey);
-  // 차체 재질만 버스마다 따로 둔다 (빨갛게 번쩍이는 연출용)
-  const bodyMat = new THREE.MeshPhysicalMaterial({ ...pt.gloss, color: pt.base });
+  // 도장 재질만 버스마다 따로 둔다 (빨갛게 번쩍이는 연출용)
+  const bodyMat = mats.paint.clone();
   const g = new THREE.Group();
   const inner = new THREE.Group();
   g.add(inner);
-  const add = (geometry, material, cast = false) => {
+  const add = (parent, geometry, material, cast) => {
     const m = new THREE.Mesh(geometry, material);
     m.castShadow = cast;
     m.userData.sharedGeometry = true;
     m.userData.sharedMaterial = true;
-    inner.add(m);
+    parent.add(m);
     return m;
   };
-  add(geo.body, bodyMat, true);
-  add(geo.skirt, pt.skirt, true);
-  add(geo.roof, pt.roof);
-  add(geo.glass, mats.glass);
-  add(geo.tires, mats.tires, true);
-  add(geo.hubs, mats.hubs);
-  add(geo.lights, mats.lights);
-  add(geo.tails, mats.tails);
-  add(geo.arrowEdge, pt.edge);
-  add(geo.arrow, mats.arrow);
+  add(inner, paintedGeometry(colorKey, len), bodyMat, true);
+  add(inner, parts.details, mats.details, false);
   // 바닥에 깔리는 부드러운 그림자 (차체 윤곽을 또렷하게 해 준다)
-  const blob = new THREE.Mesh(blobPlane(), mats.blob);
-  blob.scale.set(geo.length + 0.62, 1, G.busW + 0.62);
+  const blob = add(g, blobPlane(), mats.blob, false);
+  blob.scale.set(parts.length + 0.62, 1, G.busW + 0.62);
   blob.position.set(0.03, 0.012, 0.05);
-  blob.userData.sharedGeometry = true;
-  blob.userData.sharedMaterial = true;
   blob.renderOrder = 1;
-  g.add(blob);
-  g.userData = { inner, bodyMat, length: geo.length, top: geo.top };
+  g.userData = { inner, bodyMat, length: parts.length, top: parts.top };
   return g;
 }
 
@@ -263,11 +252,11 @@ let personGeo = null;
 export function personGeometry() {
   if (personGeo) return personGeo;
   const parts = [];
-  parts.push(part(new THREE.CapsuleGeometry(0.112, 0.09, 5, 12), 0, 0.225, 0)); // 몸통
-  parts.push(part(new THREE.SphereGeometry(0.124, 14, 11), 0, 0.452, 0)); // 머리
+  parts.push(part(new THREE.CapsuleGeometry(0.112, 0.09, 4, 10), 0, 0.225, 0)); // 몸통
+  parts.push(part(new THREE.SphereGeometry(0.124, 12, 9), 0, 0.452, 0)); // 머리
   for (const s of [-1, 1]) {
-    parts.push(part(new THREE.CapsuleGeometry(0.05, 0.05, 3, 8), s * 0.056, 0.07, 0)); // 다리
-    parts.push(part(new THREE.CapsuleGeometry(0.04, 0.09, 3, 8), s * 0.128, 0.24, 0, 0, 0, s * 0.2)); // 팔
+    parts.push(part(new THREE.CapsuleGeometry(0.05, 0.05, 2, 6), s * 0.056, 0.07, 0)); // 다리
+    parts.push(part(new THREE.CapsuleGeometry(0.04, 0.09, 2, 6), s * 0.128, 0.24, 0, 0, 0, s * 0.2)); // 팔
   }
   personGeo = merge(parts);
   return personGeo;

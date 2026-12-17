@@ -1,23 +1,38 @@
 // 버스 주차 게임 — 규칙 로직 (렌더링과 무관한 순수 모듈)
 //
 // 핵심 규칙
-//  1. 주차장에는 주차 칸이 그려져 있고, 일부 칸에는 버스가 서 있다.
+//  1. 주차장에는 주차 칸이 그려져 있고(가로·세로·대각선), 일부 칸에는 버스가 서 있다.
 //  2. 주차된 버스를 탭하면 화살표 방향으로 나간다. 화살표 쪽 길에 다른 버스가 있으면 못 나간다.
 //  3. 나간 버스는 승차 슬롯에 서고, 대기줄 맨 앞 손님이 같은 색이면 탄다. 다 차면 떠난다.
 //  4. 버스가 한 대 떠나면 새 버스가 한 대 들어온다(레벨이 정한 순서). 타고 온 손님은 내려서 떠난다.
-//  5. 들어온 버스는 플레이어가 고른 칸에 선다. 화살표 쪽 길이 뚫린 칸에만 (후진으로) 들어갈 수 있다.
+//  5. 들어온 버스는 플레이어가 고른 칸에 선다. 자기 줄의 뚫린 쪽 끝으로만 들어갈 수 있다.
 //  6. 손님을 모두 태우면 클리어. 슬롯이 막히거나 들어온 버스가 설 칸이 없으면 실패.
+//
+// 주차 칸은 격자에 매이지 않는다: 중심 (x, y), 길이, 각도(0·45·90·135도)를 가진 사각형이고,
+// "길"은 그 사각형을 앞뒤로 길게 늘인 띠다. 띠에 걸치는 다른 칸에 버스가 있으면 길이 막힌 것이다.
 
 export const COLOR_KEYS = ['r', 'b', 'g', 'y', 'o', 'p', 'k', 'c'];
-export const DIR_VEC = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
-export const DIR_AXIS = { U: 'v', D: 'v', L: 'h', R: 'h' };
+const S2 = Math.SQRT1_2;
+/** 화살표 → 진행 방향 (x 오른쪽, y 아래쪽이 양수) */
+export const DIR_VEC = { R: [1, 0], UR: [S2, -S2], U: [0, -1], UL: [-S2, -S2], L: [-1, 0], DL: [-S2, S2], D: [0, 1], DR: [S2, S2] };
+export const OPPOSITE = { R: 'L', L: 'R', U: 'D', D: 'U', UR: 'DL', DL: 'UR', UL: 'DR', DR: 'UL' };
+export const DIR_DEG = { R: 0, UR: 45, U: 90, UL: 135, L: 180, DL: 225, D: 270, DR: 315 };
+/** 칸의 각도 → 그 칸에 설 수 있는 두 방향 (첫 번째가 칸의 +축) */
+export const AXIS_DIRS = { 0: ['R', 'L'], 45: ['UR', 'DL'], 90: ['U', 'D'], 135: ['UL', 'DR'] };
+/** 화살표가 놓이는 축의 각도 (0·45·90·135) */
+export const axisOf = (dir) => DIR_DEG[dir] % 180;
+
 export const BOARD_INTERVAL = 0.075; // 손님 한 명이 타는 간격(초)
 export let BAY_RULE = 'hybrid';
 export function setBayRule(r) { BAY_RULE = r; }
 // 주차 진입 규칙: 'arrow' 화살표 쪽에서 후진으로만 / 'lane' 줄의 어느 쪽 끝에서든 / 'any' 빈 칸이면 어디든
 export let ENTRY_RULE = 'lane';
 export function setEntryRule(r) { ENTRY_RULE = r; }
-export const OPPOSITE = { U: 'D', D: 'U', L: 'R', R: 'L' };
+
+// 차체 크기 (칸은 길이 len × 폭 1, 차체는 그보다 조금 작다)
+export const BODY_GAP = 0.26;        // 칸 길이 − 차체 길이
+export const BODY_HALF_W = 0.39;     // 차체 반폭
+const LANE_HALF_W = 0.34;            // 길(띠)의 반폭: 옆 차를 스치는 정도는 봐준다
 
 /** 버스 길이(칸) → 좌석 수 */
 export function capOf(len) {
@@ -38,57 +53,128 @@ export function expandQueue(spec) {
   return out;
 }
 
-/** ASCII 지도에서 주차 칸을 읽는다. 같은 글자가 이어진 곳이 칸 하나, '.'은 통로. */
-export function parseSpaces(map) {
-  const rows = map.length;
-  const cols = map[0].length;
-  const groups = new Map();
-  for (let r = 0; r < rows; r++) {
-    if (map[r].length !== cols) throw new Error('map rows must have equal length');
-    for (let c = 0; c < cols; c++) {
-      const ch = map[r][c];
-      if (ch === '.' || ch === ' ') continue;
-      if (!groups.has(ch)) groups.set(ch, []);
-      groups.get(ch).push([c, r]);
+function makeSpace(id, key, x, y, len, angle) {
+  if (!AXIS_DIRS[angle]) throw new Error(`space ${key}: angle must be 0, 45, 90 or 135`);
+  if (len < 2 || len > 3) throw new Error(`space ${key} must be 2 or 3 long`);
+  const [ux, uy] = DIR_VEC[AXIS_DIRS[angle][0]];
+  return { id, key, x, y, len, angle, ux, uy };
+}
+
+/**
+ * 레벨 정의에서 주차 칸을 읽는다.
+ *   def.spaces: [[x, y, 길이, 각도], ...]  자유 배치
+ *   def.map:    ['AAB.', ...]              격자 지도 (같은 글자가 이어진 곳이 칸 하나, '.'은 통로)
+ * → { spaces, bounds:{x0,y0,x1,y1} }
+ */
+export function parseSpaces(def) {
+  const spaces = [];
+  let bounds;
+  if (def.spaces) {
+    def.spaces.forEach(([x, y, len, angle], i) => spaces.push(makeSpace(i, String(i), x, y, len, angle)));
+    bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const sp of spaces) {
+      for (const [px, py] of rectCorners(sp.x, sp.y, sp.ux, sp.uy, sp.len / 2, 0.5)) {
+        bounds.x0 = Math.min(bounds.x0, px); bounds.x1 = Math.max(bounds.x1, px);
+        bounds.y0 = Math.min(bounds.y0, py); bounds.y1 = Math.max(bounds.y1, py);
+      }
+    }
+  } else {
+    const map = def.map;
+    const rows = map.length, cols = map[0].length;
+    const groups = new Map();
+    for (let r = 0; r < rows; r++) {
+      if (map[r].length !== cols) throw new Error('map rows must have equal length');
+      for (let c = 0; c < cols; c++) {
+        const ch = map[r][c];
+        if (ch === '.' || ch === ' ') continue;
+        if (!groups.has(ch)) groups.set(ch, []);
+        groups.get(ch).push([c, r]);
+      }
+    }
+    for (const [key, cells] of groups) {
+      const cs = cells.map((p) => p[0]), rs = cells.map((p) => p[1]);
+      const c0 = Math.min(...cs), c1 = Math.max(...cs), r0 = Math.min(...rs), r1 = Math.max(...rs);
+      if (r0 === r1 && c1 - c0 + 1 === cells.length) spaces.push(makeSpace(spaces.length, key, c0 + cells.length / 2, r0 + 0.5, cells.length, 0));
+      else if (c0 === c1 && r1 - r0 + 1 === cells.length) spaces.push(makeSpace(spaces.length, key, c0 + 0.5, r0 + cells.length / 2, cells.length, 90));
+      else throw new Error(`space ${key} is not a straight run`);
+    }
+    bounds = { x0: 0, y0: 0, x1: cols, y1: rows };
+  }
+  return { spaces, bounds };
+}
+
+function rectCorners(cx, cy, ux, uy, hl, hw) {
+  const nx = -uy, ny = ux;
+  return [
+    [cx + ux * hl + nx * hw, cy + uy * hl + ny * hw],
+    [cx + ux * hl - nx * hw, cy + uy * hl - ny * hw],
+    [cx - ux * hl - nx * hw, cy - uy * hl - ny * hw],
+    [cx - ux * hl + nx * hw, cy - uy * hl + ny * hw],
+  ];
+}
+
+/** 볼록 다각형을 반평면 f(p) >= 0 으로 자른다 */
+function clipPoly(poly, f) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const fp = f(p), fq = f(q);
+    if (fp >= 0) out.push(p);
+    if ((fp >= 0) !== (fq >= 0)) {
+      const t = fp / (fp - fq);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
     }
   }
-  const spaces = [];
-  for (const [key, cells] of groups) {
-    const cs = cells.map((x) => x[0]);
-    const rs = cells.map((x) => x[1]);
-    const c0 = Math.min(...cs), c1 = Math.max(...cs);
-    const r0 = Math.min(...rs), r1 = Math.max(...rs);
-    let axis, len;
-    if (r0 === r1) { axis = 'h'; len = c1 - c0 + 1; }
-    else if (c0 === c1) { axis = 'v'; len = r1 - r0 + 1; }
-    else throw new Error(`space ${key} is not a straight run`);
-    if (len !== cells.length) throw new Error(`space ${key} is not contiguous`);
-    if (len < 2 || len > 3) throw new Error(`space ${key} must be 2 or 3 cells long`);
-    const idx = [];
-    for (let i = 0; i < len; i++) idx.push(axis === 'h' ? r0 * cols + c0 + i : (r0 + i) * cols + c0);
-    spaces.push({ id: spaces.length, key, c: c0, r: r0, len, axis, cells: idx });
-  }
-  return { spaces, cols, rows };
+  return out;
+}
+
+/**
+ * 칸마다 앞쪽(+축)·뒤쪽(−축) 길에 걸치는 다른 칸을 미리 구한다.
+ * → lanes[칸][0|1] = [{ t: 걸치는 칸, dist: 차체 앞에서 그 칸의 차체까지 거리 }, ...] (가까운 순)
+ */
+export function computeLanes(spaces) {
+  return spaces.map((s) => [1, -1].map((sign) => {
+    const dx = s.ux * sign, dy = s.uy * sign;
+    const nx = -dy, ny = dx;
+    const front = (s.len - BODY_GAP) / 2;
+    const list = [];
+    for (const t of spaces) {
+      if (t === s) continue;
+      // t의 차체를 s 기준 좌표(a = 진행 방향, b = 옆 방향)로 옮겨 길 띠와 겹치는 부분만 남긴다
+      let poly = rectCorners(t.x, t.y, t.ux, t.uy, (t.len - BODY_GAP) / 2, BODY_HALF_W)
+        .map(([px, py]) => [(px - s.x) * dx + (py - s.y) * dy, (px - s.x) * nx + (py - s.y) * ny]);
+      poly = clipPoly(poly, (p) => LANE_HALF_W - p[1]);
+      poly = clipPoly(poly, (p) => p[1] + LANE_HALF_W);
+      poly = clipPoly(poly, (p) => p[0] - (front - 0.02));
+      if (poly.length < 3) continue;
+      let a0 = Infinity, b0 = Infinity, b1 = -Infinity;
+      for (const [a, b] of poly) { a0 = Math.min(a0, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+      if (b1 - b0 < 0.06) continue; // 모서리만 스친다
+      list.push({ t: t.id, dist: Math.max(0, a0 - front) });
+    }
+    list.sort((p, q) => p.dist - q.dist);
+    return list;
+  }));
 }
 
 export class Game {
   /**
    * @param {object} def 레벨 정의
-   *   map: string[]            주차 칸 지도
+   *   spaces | map             주차 칸 (parseSpaces 참고)
    *   slots: number            승차 슬롯 수
    *   extra?: number           추가로 열 수 있는 슬롯 수
-   *   parked: [key,color,dir][]          처음부터 서 있는 버스
-   *   convoy: [color,len,dir,after][]    들어올 버스 (after = 그때까지 떠난 버스 수)
+   *   parked: [칸, 색, 화살표][]          처음부터 서 있는 버스 (칸 = map의 글자 또는 spaces의 번호)
+   *   convoy: [색, 길이, 화살표, after][]  들어올 버스 (after = 그때까지 떠난 버스 수)
    *   queue: string            대기줄 ("r4 b8 ...")
    */
   constructor(def) {
     this.def = def;
     if (!def) return; // clone()용
-    const { spaces, cols, rows } = parseSpaces(def.map);
-    this.W = cols;
-    this.H = rows;
+    const { spaces, bounds } = parseSpaces(def);
     this.spaces = spaces;
-    this.occ = new Int16Array(cols * rows).fill(-1);
+    this.bounds = bounds;
+    this.lanes = computeLanes(spaces);
+    this.spaceBus = new Int16Array(spaces.length).fill(-1); // 칸마다 서 있는(또는 들어오는 중인) 버스
     this.buses = [];
     this.slots = new Array(def.slots).fill(-1);
     this.extraSlots = def.extra ?? 0;
@@ -109,17 +195,17 @@ export class Game {
 
     const byKey = new Map(spaces.map((s) => [s.key, s]));
     for (const [key, color, dir] of def.parked) {
-      const sp = byKey.get(key);
+      const sp = byKey.get(String(key));
       if (!sp) throw new Error('unknown space ' + key);
-      if (DIR_AXIS[dir] !== sp.axis) throw new Error(`bus in ${key} has wrong axis`);
-      if (sp.cells.some((c) => this.occ[c] >= 0)) throw new Error(`space ${key} used twice`);
+      if (axisOf(dir) !== sp.angle) throw new Error(`bus in ${key} has wrong axis`);
+      if (this.spaceBus[sp.id] >= 0) throw new Error(`space ${key} used twice`);
       const id = this.buses.length;
-      this.buses.push({ id, color, len: sp.len, dir, cap: capOf(sp.len), seated: 0, state: 'parked', space: sp.id, slot: -1, dock: 0, after: 0 });
-      for (const c of sp.cells) this.occ[c] = id;
+      this.buses.push({ id, color, len: sp.len, dir, cap: capOf(sp.len), seated: 0, state: 'parked', space: sp.id, slot: -1, dock: 0, after: 0, counted: false });
+      this.spaceBus[sp.id] = id;
     }
     for (const [color, len, dir, after] of def.convoy ?? []) {
       const id = this.buses.length;
-      this.buses.push({ id, color, len, dir, cap: capOf(len), seated: 0, state: 'convoy', space: -1, slot: -1, dock: 0, after: after ?? 0 });
+      this.buses.push({ id, color, len, dir, cap: capOf(len), seated: 0, state: 'convoy', space: -1, slot: -1, dock: 0, after: after ?? 0, counted: false });
       this.convoy.push(id);
     }
   }
@@ -127,9 +213,10 @@ export class Game {
   clone() {
     const g = new Game(null);
     g.def = this.def;
-    g.W = this.W; g.H = this.H;
     g.spaces = this.spaces;
-    g.occ = this.occ.slice();
+    g.bounds = this.bounds;
+    g.lanes = this.lanes;
+    g.spaceBus = this.spaceBus.slice();
     g.buses = this.buses.map((b) => ({ ...b }));
     g.slots = this.slots.slice();
     g.extraSlots = this.extraSlots;
@@ -155,25 +242,19 @@ export class Game {
 
   // ───────────── 조회 ─────────────
 
-  /** 칸의 앞쪽(dir 방향)부터 주차장 끝까지의 셀 목록 */
-  rayCells(space, dir) {
-    const out = [];
-    const W = this.W, H = this.H;
-    if (dir === 'R') for (let x = space.c + space.len; x < W; x++) out.push(space.r * W + x);
-    else if (dir === 'L') for (let x = space.c - 1; x >= 0; x--) out.push(space.r * W + x);
-    else if (dir === 'D') for (let y = space.r + space.len; y < H; y++) out.push(y * W + space.c);
-    else for (let y = space.r - 1; y >= 0; y--) out.push(y * W + space.c);
-    return out;
+  /** 그 방향이 칸의 +축 쪽이면 0, −축 쪽이면 1 */
+  laneIndex(space, dir) {
+    const v = DIR_VEC[dir];
+    return v[0] * space.ux + v[1] * space.uy > 0 ? 0 : 1;
   }
 
-  /** 화살표 쪽 길 검사 → { blocker: 막는 버스 id(-1이면 뚫림), dist: 막히기 전까지 빈 셀 수 } */
+  /** 길 검사 → { blocker: 막는 버스 id(-1이면 뚫림), dist: 막히기 전까지 갈 수 있는 거리 } */
   rayInfo(space, dir, ignoreBus = -1) {
-    const ray = this.rayCells(space, dir);
-    for (let i = 0; i < ray.length; i++) {
-      const o = this.occ[ray[i]];
-      if (o >= 0 && o !== ignoreBus) return { blocker: o, dist: i, length: ray.length };
+    for (const { t, dist } of this.lanes[space.id][this.laneIndex(space, dir)]) {
+      const o = this.spaceBus[t];
+      if (o >= 0 && o !== ignoreBus) return { blocker: o, dist };
     }
-    return { blocker: -1, dist: ray.length, length: ray.length };
+    return { blocker: -1, dist: 99 };
   }
 
   exitInfo(bus) {
@@ -181,12 +262,11 @@ export class Game {
   }
 
   isSpaceFree(space) {
-    for (const c of space.cells) if (this.occ[c] >= 0) return false;
-    return true;
+    return this.spaceBus[space.id] < 0;
   }
 
   fits(bus, space) {
-    return space.len === bus.len && space.axis === DIR_AXIS[bus.dir];
+    return space.len === bus.len && space.angle === axisOf(bus.dir);
   }
 
   /**
@@ -214,33 +294,27 @@ export class Game {
 
   /** 이 칸에 세우면 "서로가 서로를 막는" 고리가 생기는가 */
   _wouldDeadlock(bus, space) {
-    const occ = this.occ;
-    for (const c of space.cells) occ[c] = bus.id;
+    const sb = this.spaceBus;
+    sb[space.id] = bus.id;
     const seen = new Set();
     const stack = [];
-    const pushBlockers = (sp, dir, self) => {
-      for (const c of this.rayCells(sp, dir)) {
-        const o = occ[c];
-        if (o >= 0 && o !== self && !seen.has(o)) { seen.add(o); stack.push(o); }
+    // sp에 dir 방향으로 선 버스(self)를 막는 버스들을 쌓는다. 그중에 새 버스가 있으면 고리다
+    const blockedBy = (sp, dir, self) => {
+      for (const { t } of this.lanes[sp.id][this.laneIndex(sp, dir)]) {
+        const o = sb[t];
+        if (o < 0 || o === self) continue;
+        if (o === bus.id) return true;
+        if (!seen.has(o)) { seen.add(o); stack.push(o); }
       }
+      return false;
     };
-    pushBlockers(space, bus.dir, bus.id);
-    let cycle = false;
-    while (stack.length) {
-      const id = stack.pop();
-      if (id === bus.id) { cycle = true; break; }
-      const o = this.buses[id];
-      if (o.space < 0) continue;
-      // 새 버스의 칸이 o의 길 위에 있으면 o → 새 버스
-      const ray = this.rayCells(this.spaces[o.space], o.dir);
-      for (const c of ray) {
-        const x = occ[c];
-        if (x === bus.id) { cycle = true; break; }
-        if (x >= 0 && x !== id && !seen.has(x)) { seen.add(x); stack.push(x); }
-      }
-      if (cycle) break;
+    let cycle = blockedBy(space, bus.dir, bus.id);
+    while (!cycle && stack.length) {
+      const o = this.buses[stack.pop()];
+      if (!o || o.space < 0) continue;
+      cycle = blockedBy(this.spaces[o.space], o.dir, o.id);
     }
-    for (const c of space.cells) occ[c] = -1;
+    sb[space.id] = -1;
     return cycle;
   }
 
@@ -310,14 +384,13 @@ export class Game {
       this.emit('noSlot', { id });
       return { ok: false, reason: 'noSlot' };
     }
-    const sp = this.spaces[b.space];
-    for (const c of sp.cells) this.occ[c] = -1;
     const from = b.space;
+    this.spaceBus[from] = -1;
     b.space = -1;
     b.state = 'toSlot';
     b.slot = s;
     this.slots[s] = id;
-    this.emit('exit', { id, slot: s, space: from, dist: info.dist });
+    this.emit('exit', { id, slot: s, space: from });
     return { ok: true };
   }
 
@@ -332,7 +405,7 @@ export class Game {
       if (info.reason !== 'occupied') this.emit('parkDenied', { id: b.id, space: spaceId, reason: info.reason, blocker: info.blocker ?? -1 });
       return { ok: false, reason: info.reason, blocker: info.blocker };
     }
-    for (const c of sp.cells) this.occ[c] = b.id;
+    this.spaceBus[spaceId] = b.id;
     b.space = spaceId;
     b.state = 'parking';
     this.emit('park', { id: b.id, space: spaceId, via: info.via });
@@ -588,5 +661,32 @@ export function validateLevel(def) {
     if (a < prev) problems.push('convoy "after" must not decrease');
     prev = a;
   }
+  // 주차 칸끼리 겹치면 안 된다
+  for (const a of g.spaces) for (const b of g.spaces) {
+    if (a.id < b.id && rectsOverlap(a, b)) problems.push(`spaces ${a.key} and ${b.key} overlap`);
+  }
+  // 처음 배치가 서로 맞물려 영영 못 나가는 상태면 안 된다
+  const left = g.clone();
+  let moved = true;
+  while (moved) {
+    moved = false;
+    for (const b of left.buses) {
+      if (b.state === 'parked' && left.exitInfo(b).blocker < 0) { left.spaceBus[b.space] = -1; b.state = 'gone'; moved = true; }
+    }
+  }
+  if (left.buses.some((b) => b.state === 'parked')) problems.push('initial buses are deadlocked');
   return problems;
+}
+
+/** 두 주차 칸(길이 × 1 사각형)이 겹치는가 — 분리축 검사. 살짝 맞닿는 것은 허용 */
+export function rectsOverlap(a, b, shrink = 0.03) {
+  const A = rectCorners(a.x, a.y, a.ux, a.uy, a.len / 2 - shrink, 0.5 - shrink);
+  const B = rectCorners(b.x, b.y, b.ux, b.uy, b.len / 2 - shrink, 0.5 - shrink);
+  for (const [ax, ay] of [[a.ux, a.uy], [-a.uy, a.ux], [b.ux, b.uy], [-b.uy, b.ux]]) {
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, y] of A) { const d = x * ax + y * ay; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const [x, y] of B) { const d = x * ax + y * ay; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 <= b0 || b1 <= a0) return false;
+  }
+  return true;
 }

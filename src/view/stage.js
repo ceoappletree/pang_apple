@@ -154,20 +154,19 @@ export class Stage {
 
   // ───────────── 레벨 ─────────────
 
+  /** 레벨에 따른 좌표 계산. 주차장은 화면 좌표 원점에 가운데가 오도록 옮겨 그린다 */
   static computeLayout(game) {
-    const W = game.W, H = game.H;
+    const b = game.bounds;
+    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
     const nPads = game.slots.length + game.extraSlots;
-    const L = {
-      W, H, nPads,
+    return {
+      W: b.x1 - b.x0, H: b.y1 - b.y0, nPads,
+      free: !!game.def.spaces, // 자유 배치(대각선 포함)인가
       padZ: (G.slotZ0 + G.slotZ1) / 2,
       padX: (i) => G.slotX + (i - (nPads - 1) / 2) * G.slotPitch,
-      cellX: (c) => c - W / 2 + 0.5,
-      cellZ: (r) => r - H / 2 + 0.5,
+      spaceCenter: (sp) => [sp.x - cx, sp.y - cy],
+      toLot: (x, z) => [x + cx, z + cy],
     };
-    L.spaceCenter = (sp) => (sp.axis === 'h'
-      ? [L.cellX(sp.c) + (sp.len - 1) / 2, L.cellZ(sp.r)]
-      : [L.cellX(sp.c), L.cellZ(sp.r) + (sp.len - 1) / 2]);
-    return L;
   }
 
   buildLevel(game) {
@@ -178,18 +177,19 @@ export class Stage {
     // ── 아래: 주차장 ──
     const lot = this.bot.level;
     const sw = L.W + 0.5, sh = L.H + 0.5;
+    const corner = L.free ? Math.min(1.5, sw / 4, sh / 4) : 0.36;
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTexture(), color: 0x2a3050, transparent: true, opacity: 0.2, depthWrite: false }));
     shadow.scale.set(sw + 1.5, 1, sh + 1.5);
     shadow.position.set(0.06, 0.002, 0.12);
     lot.add(shadow);
-    lot.add(flatMesh(flatRoundedRect(sw + 0.12, sh + 0.12, 0.42), 0xf4f6fa, 0.004, { roughness: 0.7 }));
-    lot.add(flatMesh(flatRoundedRect(sw, sh, 0.36), SCENE.lotSlab, 0.006));
+    lot.add(flatMesh(flatRoundedRect(sw + 0.12, sh + 0.12, corner + 0.06), 0xf4f6fa, 0.004, { roughness: 0.7 }));
+    lot.add(flatMesh(flatRoundedRect(sw, sh, corner), SCENE.lotSlab, 0.006));
     const fills = [], lines = [];
     for (const sp of game.spaces) {
       const [cx, cz] = L.spaceCenter(sp);
-      const w = sp.axis === 'h' ? sp.len : 1, h = sp.axis === 'h' ? 1 : sp.len;
-      const f = flatRoundedRect(w - 0.1, h - 0.1, 0.15); f.translate(cx, 0, cz); fills.push(f);
-      const o = flatRoundedOutline(w - 0.07, h - 0.07, 0.17, 0.045); o.translate(cx, 0, cz); lines.push(o);
+      const turn = rad(sp.angle);
+      const f = flatRoundedRect(sp.len - 0.1, 0.9, 0.15); f.rotateY(turn); f.translate(cx, 0, cz); fills.push(f);
+      const o = flatRoundedOutline(sp.len - 0.07, 0.93, 0.17, 0.045); o.rotateY(turn); o.translate(cx, 0, cz); lines.push(o);
     }
     lot.add(flatMesh(mergeGeometries(fills), SCENE.lotSpace, 0.009));
     lot.add(flatMesh(mergeGeometries(lines), SCENE.line, 0.012, { roughness: 0.6 }));
@@ -212,7 +212,7 @@ export class Stage {
     this.top.sun.target.position.set(0, 0, -7);
     this.top.sun.position.set(-7, 15, 0);
     const sb = this.bot.sun.shadow.camera;
-    const ext = Math.max(L.W, L.H) / 2 + 9;
+    const ext = Math.max(L.W, L.H) / 2 + 10;
     sb.left = -ext; sb.right = ext; sb.top = ext; sb.bottom = -ext; sb.near = 1; sb.far = 70;
     sb.updateProjectionMatrix();
     return L;
@@ -385,15 +385,16 @@ export class Stage {
     return true;
   }
 
-  /** 주차장 화면에서 (x,z)의 버스가 (dx,dz) 방향으로 얼마나 가야 화면 밖으로 완전히 나가는가 */
+  /** 주차장 화면에서 (x,z)의 버스가 (dx,dz) 방향(대각선 포함)으로 얼마나 가야 화면 밖으로 완전히 나가는가 */
   offDistance(x, z, dx, dz, len) {
     const v = this.view;
-    const m = len / 2 + 0.35;
-    if (dx > 0) return v.halfW - x + m;
-    if (dx < 0) return x + v.halfW + m;
-    const zTop = v.zc - v.halfH / v.sin, zBot = v.zc + v.halfH / v.sin;
-    if (dz < 0) return z - zTop + m + (0.8 * v.cos) / v.sin;
-    return zBot - z + m;
+    const zTop = v.zc - v.halfH / v.sin - (0.8 * v.cos) / v.sin, zBot = v.zc + v.halfH / v.sin;
+    let t = Infinity;
+    if (dx > 1e-6) t = Math.min(t, (v.halfW - x) / dx);
+    else if (dx < -1e-6) t = Math.min(t, (-v.halfW - x) / dx);
+    if (dz > 1e-6) t = Math.min(t, (zBot - z) / dz);
+    else if (dz < -1e-6) t = Math.min(t, (zTop - z) / dz);
+    return Math.max(0, t) + len / 2 + 0.9;
   }
 
   /** 화면 좌표 → 어느 화면인지와, 높이 y인 평면과 만나는 점을 구하는 함수 */

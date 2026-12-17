@@ -7,7 +7,7 @@ const _o = new THREE.Object3D();
 const _c = new THREE.Color();
 
 export class Crowd {
-  constructor(parent, max = 520) {
+  constructor(parent, max = 900) {
     const mat = personMaterial();
     this.mesh = new THREE.InstancedMesh(personGeometry(), mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

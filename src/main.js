@@ -38,8 +38,11 @@ function start(saved) {
     hint: () => {
       sfx.unlock();
       if (state.hints <= 0 || state.overlay) return;
-      if (world.showHint()) { state.hints--; used.hint = true; ui.setHints(state.hints); sfx.play('tap'); }
-      else ui.toast('지금은 알려 줄 수가 없어요');
+      const res = world.showHint();
+      if (res === 'ok') { state.hints--; used.hint = true; ui.setHints(state.hints); sfx.play('tap'); }
+      else if (res === 'dead') ui.toast('여기서는 더 풀 수 없어요. 다시 시작해 보세요');
+      else if (res === 'unknown') ui.toast('이번에는 알려 줄 수를 찾지 못했어요');
+      else ui.toast('버스가 멈추면 다시 눌러 주세요');
     },
     addSlot: () => {
       sfx.unlock();

@@ -154,8 +154,6 @@ export class World {
     game.onEvent = (e) => this.onEvent(e);
     const L = this.stage.buildLevel(game);
     this.L = L;
-    this.spaceAt = new Int16Array(game.W * game.H).fill(-1);
-    for (const sp of game.spaces) for (const c of sp.cells) this.spaceAt[c] = sp.id;
 
     // 대기줄
     const rows = Math.ceil(game.queue.length / G.lanes);
@@ -345,7 +343,7 @@ export class World {
         const a = this.actors.get(e.id);
         const blocker = this.actors.get(e.blocker);
         const [dx, dz] = DIR_VEC[a.bus.dir];
-        const d = Math.max(0.1, e.dist + 0.2);
+        const d = Math.max(0.08, Math.min(e.dist, 6) - 0.02);
         const x0 = a.x, z0 = a.z;
         a.run([
           { dur: 0.08 + 0.05 * d, tween: (t) => { const k = t * t; a.x = x0 + dx * d * k; a.z = z0 + dz * d * k; } },
@@ -469,13 +467,15 @@ export class World {
     const basic = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
     for (const sp of g.spaces) {
       const [cx, cz] = L.spaceCenter(sp);
-      const w = sp.axis === 'h' ? sp.len : 1, h = sp.axis === 'h' ? 1 : sp.len;
+      const turn = THREE.MathUtils.degToRad(sp.angle);
       const grp = new THREE.Group();
       grp.position.set(cx, 0, cz);
-      const fill = new THREE.Mesh(flatRoundedRect(w - 0.1, h - 0.1, 0.15), basic(0xffffff, 0.5));
+      const fill = new THREE.Mesh(flatRoundedRect(sp.len - 0.1, 0.9, 0.15), basic(0xffffff, 0.5));
       fill.position.y = 0.016;
-      const rim = new THREE.Mesh(flatRoundedOutline(w - 0.04, h - 0.04, 0.18, 0.075), basic(0xffffff, 0.95));
+      fill.rotation.y = turn;
+      const rim = new THREE.Mesh(flatRoundedOutline(sp.len - 0.04, 0.96, 0.18, 0.075), basic(0xffffff, 0.95));
       rim.position.y = 0.02;
+      rim.rotation.y = turn;
       const al = sp.len === 2 ? 0.95 : 1.55;
       const arrowEdge = new THREE.Mesh(flatArrow(al, 0.44, 0.04), basic(0x1f2440, 0.55));
       arrowEdge.position.y = 0.022;
@@ -485,6 +485,8 @@ export class World {
       bar.position.y = 0.028;
       const cross = new THREE.Mesh(flatCross(0.5, 0.12), basic(0xe0202a, 0.85));
       cross.position.y = 0.02;
+      // 같은 자리에 겹쳐 그리므로 순서를 못박아 둔다 (흰 화살표가 테두리 위에 오도록)
+      [fill, rim, cross, arrowEdge, arrow, bar].forEach((m, i) => { m.renderOrder = 2 + i; });
       grp.add(fill, rim, arrowEdge, arrow, bar, cross);
       grp.visible = false;
       this.fxGroup.add(grp);
@@ -591,22 +593,30 @@ export class World {
     const L = this.L;
     this.idle = 0;
     if (hit.panel === 'bot') {
-      const cell = (p) => {
-        if (!p) return -1;
-        const c = Math.floor(p[0] + L.W / 2), r = Math.floor(p[1] + L.H / 2);
-        return c >= 0 && c < L.W && r >= 0 && r < L.H ? r * L.W + c : -1;
+      // 점이 들어 있는 칸을 찾는다 (칸은 임의 각도의 사각형). 겹치면 가운데에 더 가까운 쪽
+      const pickSpace = (pt, pad, want) => {
+        if (!pt) return -1;
+        const [px, py] = L.toLot(pt[0], pt[1]);
+        let best = -1, bestD = Infinity;
+        for (const sp of g.spaces) {
+          if (!want(sp)) continue;
+          const dx = px - sp.x, dy = py - sp.y;
+          const along = Math.abs(dx * sp.ux + dy * sp.uy), side = Math.abs(-dx * sp.uy + dy * sp.ux);
+          if (along > sp.len / 2 + pad || side > 0.5 + pad) continue;
+          const d = Math.max(along / (sp.len / 2), side / 0.5);
+          if (d < bestD) { bestD = d; best = sp.id; }
+        }
+        return best;
       };
+      const parkedAt = (sp) => { const id = g.spaceBus[sp.id]; return id >= 0 && g.buses[id].state === 'parked'; };
       // 버스 (지붕 높이에서 판정)
-      const top = cell(hit.at(0.5));
-      if (top >= 0) {
-        const id = g.occ[top];
-        if (id >= 0 && g.buses[id].state === 'parked') { this.tapBus(id); return; }
-      }
+      const busSpace = pickSpace(hit.at(0.5), 0.07, parkedAt);
+      if (busSpace >= 0) { this.tapBus(g.spaceBus[busSpace]); return; }
       // 빈 칸
-      const gc = cell(hit.at(0));
-      if (gc >= 0 && this.spaceAt[gc] >= 0 && g.occ[gc] < 0) {
+      const empty = pickSpace(hit.at(0), 0.05, (sp) => g.spaceBus[sp.id] < 0);
+      if (empty >= 0) {
         const bay = g.bayBus();
-        if (bay && bay.state === 'bay') g.tapSpace(this.spaceAt[gc]);
+        if (bay && bay.state === 'bay') g.tapSpace(empty);
       }
       return;
     }
@@ -642,15 +652,19 @@ export class World {
 
   // ───────────── 힌트 ─────────────
 
-  /** 다음에 둘 만한 수를 찾아 고리로 표시한다. 찾으면 true */
+  /**
+   * 다음에 둘 만한 수를 찾아 고리로 표시한다.
+   * → 'ok' 표시함 / 'busy' 버스가 움직이는 중 / 'dead' 여기서는 더 풀 수 없음 / 'unknown' 시간 안에 못 찾음
+   */
   showHint() {
     const g = this.game;
-    if (!g || g.status !== 'playing' || g.hasTransient() || g.boardingBus()) return false;
-    const r = solve(g, { maxNodes: 80000 });
-    if (!r.solved || !r.path.length) return false;
+    if (!g || g.status !== 'playing' || g.hasTransient() || g.boardingBus()) return 'busy';
+    const r = solve(g, { maxNodes: 12000 });
+    if (!r.solved) return r.limit ? 'unknown' : 'dead';
+    if (!r.path.length) return 'busy';
     this.hintMove = r.path[0];
     this.hintT = 0;
-    return true;
+    return 'ok';
   }
 
   clearHint() {
@@ -722,7 +736,7 @@ export class World {
     // 힌트
     this.idle += dt;
     if (this.autoHint && !this.hintMove && this.idle > 2.6 && g.status === 'playing') {
-      if (this.showHint()) this.idle = 0; else this.idle = 1.6;
+      if (this.showHint() === 'ok') this.idle = 0; else this.idle = 1.6;
     }
     this.updateHint(dt);
     this.updateLabels();

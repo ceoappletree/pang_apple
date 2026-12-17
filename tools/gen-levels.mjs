@@ -4,9 +4,10 @@
 // 규칙대로 내보내고 들여보내는 과정을 무작위로 시뮬레이션한 다음,
 // 버스가 떠난 순서를 그대로 손님 줄로 삼는다. 그래서 만들어진 레벨은 항상 풀린다.
 //
-// 사용:  node tools/gen-levels.mjs <layout> <nInit> <nConvoy> <nColors> <slots> [count] [seed0] [startArrivals]
-//        환경변수 SLACK(여유 슬롯), HOLD(슬롯에 미리 빼 두는 빈도), PRINT=seed,seed (레벨 정의 출력)
-import { Game, capOf, validateLevel, setBayRule, setEntryRule } from '../src/logic.js';
+// 주차장 배치는 두 가지:
+//   - 격자 지도(LAYOUTS)            : 가로·세로 칸만
+//   - packLot()으로 만든 자유 배치   : 대각선 칸이 섞인 빽빽한 주차장
+import { Game, capOf, validateLevel, setBayRule, setEntryRule, AXIS_DIRS, DIR_VEC, rectsOverlap } from '../src/logic.js';
 import { solve, replay, casualWinRate, trapAnalysis, describePath, mulberry32 } from '../src/solver.js';
 
 if (process.env.RULE) setBayRule(process.env.RULE);
@@ -26,19 +27,134 @@ export const LAYOUTS = {
 };
 
 const COLORS = ['r', 'b', 'g', 'y', 'p', 'o', 'k', 'c'];
+const round2 = (v) => Math.round(v * 100) / 100;
 
+// ───────────── 주차장 배치 만들기 (대각선 포함) ─────────────
+
+/**
+ * 주차 칸 n개를 겹치지 않게 빽빽이 놓는다. 이미 놓인 칸 옆·끝·직각·대각선 자리에 새 칸을 붙여 나간다.
+ *   n      칸 수
+ *   diag   대각선 칸을 새로 시작할 확률 (0~1). 한번 생기면 옆에 나란히 붙으며 무리를 이룬다
+ *   long   긴 칸(3)의 비율
+ *   rx, ry 주차장이 차지할 수 있는 반폭·반높이
+ * → [[x, y, 길이, 각도], ...] (가운데가 원점)
+ */
+export function packLot({ n, diag = 0.2, long = 0.4, rx = 5, ry = 6 }, seed) {
+  let best = null;
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const lot = packOnce({ n, diag, long, rx, ry }, seed * 131 + attempt);
+    if (!lot) continue;
+    if (!best || lot.score < best.score) best = lot;
+  }
+  return best ? best.spaces : null;
+}
+
+function packOnce({ n, diag, long, rx, ry }, seed) {
+  const rnd = mulberry32(seed);
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const mk = (x, y, len, angle) => {
+    const [ux, uy] = DIR_VEC[AXIS_DIRS[angle][0]];
+    return { x, y, len, angle, ux, uy };
+  };
+  // 가운데에서 바깥으로 자라게 한다: 허용 범위(rho)가 조금씩 넓어진다
+  let rho = 0.28;
+  const inside = (s) => {
+    const hl = s.len / 2, nx = -s.uy, ny = s.ux;
+    for (const [a, b] of [[hl, 0.5], [hl, -0.5], [-hl, 0.5], [-hl, -0.5]]) {
+      const px = s.x + s.ux * a + nx * b, py = s.y + s.uy * a + ny * b;
+      if (Math.pow(Math.abs(px / rx), 4) + Math.pow(Math.abs(py / ry), 4) > 1) return false;
+    }
+    return (s.x / rx) ** 2 + (s.y / ry) ** 2 <= rho * rho;
+  };
+  const len = () => (rnd() < long ? 3 : 2);
+  const spaces = [];
+  const beside = (p, L, angle) => {
+    const nx = -p.uy, ny = p.ux, sgn = rnd() < 0.5 ? 1 : -1;
+    const k = pick([-1, 0, 1]) * (p.len - L) / 2;
+    return mk(p.x + nx * sgn + p.ux * k, p.y + ny * sgn + p.uy * k, L, angle);
+  };
+  const after = (p, L, angle) => {
+    const d = (p.len + L) / 2 * (rnd() < 0.5 ? 1 : -1);
+    return mk(p.x + p.ux * d, p.y + p.uy * d, L, angle);
+  };
+  const across = (p, L) => {
+    const nx = -p.uy, ny = p.ux, sgn = rnd() < 0.5 ? 1 : -1;
+    const angle = (p.angle + 90) % 180;
+    if (rnd() < 0.5) {
+      const d = p.len / 2 + 0.5, k = pick([-1, 0, 1]) * (L - 1) / 2;
+      return mk(p.x + p.ux * d * sgn + nx * k, p.y + p.uy * d * sgn + ny * k, L, angle);
+    }
+    const d = 0.5 + L / 2, k = pick([-1, 0, 1]) * (p.len - 1) / 2;
+    return mk(p.x + nx * d * sgn + p.ux * k, p.y + ny * d * sgn + p.uy * k, L, angle);
+  };
+  const near = (p, L, angle) => {
+    const dist = 1.15 + rnd() * 1.5, th = rnd() * Math.PI * 2;
+    return mk(Math.round((p.x + Math.cos(th) * dist) * 4) / 4, Math.round((p.y + Math.sin(th) * dist) * 4) / 4, L, angle);
+  };
+  const grow = (target, diagonal) => {
+    let fails = 0, tries = 0;
+    while (spaces.length < target && tries++ < target * 900) {
+      const p = pick(spaces);
+      const L = len();
+      const pDiag = p.angle % 90 !== 0;
+      const r = rnd();
+      let c;
+      if (pDiag === diagonal) c = r < 0.46 ? beside(p, L, p.angle) : r < 0.7 ? after(p, L, p.angle) : across(p, L);
+      else if (diagonal) continue; // 대각선 무리는 대각선 칸에서만 자란다
+      else c = near(p, L, rnd() < 0.5 ? 0 : 90); // 대각선 칸 곁에 가로·세로 칸을 놓는다
+      if (!inside(c) || spaces.some((s) => rectsOverlap(s, c, 0.012))) {
+        if (++fails > 70) { fails = 0; rho = Math.min(1.05, rho + 0.06); }
+        continue;
+      }
+      fails = 0;
+      spaces.push(c);
+    }
+    return spaces.length >= target;
+  };
+  // 1) 대각선 무리를 먼저 가운데에 만든다  2) 그 둘레를 가로·세로 칸으로 채운다
+  const nDiag = Math.round(n * diag);
+  if (nDiag > 0) {
+    spaces.push(mk(0, 0, len(), rnd() < 0.5 ? 45 : 135));
+    if (!grow(nDiag, true)) return null;
+  } else spaces.push(mk(0, 0, len(), rnd() < 0.5 ? 0 : 90));
+  if (!grow(n, false)) return null;
+
+  // 가운데로 옮기고, 얼마나 오밀조밀한지 점수를 매긴다
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const s of spaces) {
+    const ex = Math.abs(s.ux) * s.len / 2 + Math.abs(s.uy) * 0.5, ey = Math.abs(s.uy) * s.len / 2 + Math.abs(s.ux) * 0.5;
+    x0 = Math.min(x0, s.x - ex); x1 = Math.max(x1, s.x + ex);
+    y0 = Math.min(y0, s.y - ey); y1 = Math.max(y1, s.y + ey);
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const area = spaces.reduce((a, s) => a + s.len, 0);
+  const score = ((x1 - x0) * (y1 - y0)) / area;
+  return { spaces: spaces.map((s) => [round2(s.x - cx), round2(s.y - cy), s.len, s.angle]), score };
+}
+
+// ───────────── 레벨 만들기 ─────────────
+
+/**
+ * @param opts
+ *   layout        { map: [...] } 또는 { spaces: [[x,y,len,angle], ...] }
+ *   slots, extra  슬롯 수 / 더 열 수 있는 슬롯 수
+ *   nInit         처음부터 서 있는 버스 수
+ *   nConvoy       들어올 버스 수
+ *   nColors       색 수
+ *   startArrivals 시작하자마자 들어오는 버스 수
+ *   slack         풀이가 비워 두는 슬롯 수 (클수록 쉬움)
+ */
 export function generate(opts, seed) {
-  const { map, slots, nInit, nConvoy, nColors, startArrivals = 0, extra = 1, slack = 0, holdBias = 0.4, heldServeBias = 0.5 } = opts;
+  const { layout, slots, nInit, nConvoy, nColors, startArrivals = 0, extra = 1, slack = 0, holdBias = 0.4, heldServeBias = 0.5 } = opts;
   const rnd = mulberry32(seed);
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 규칙 검사는 실제 게임 로직을 그대로 빌려 쓴다
-  const g = new Game({ map, slots, parked: [], convoy: [], queue: '' });
+  const g = new Game({ ...layout, slots, parked: [], convoy: [], queue: '' });
   const spaces = g.spaces;
-  const dirsOf = (sp) => (sp.axis === 'h' ? ['L', 'R'] : ['U', 'D']);
   const parkOptions = () => {
     const out = [];
     for (const sp of spaces) {
-      for (const d of dirsOf(sp)) {
+      for (const d of AXIS_DIRS[sp.angle]) {
         const probe = { id: g.buses.length, len: sp.len, dir: d };
         if (g.entryInfo(probe, sp).ok) out.push([sp, d]);
       }
@@ -46,19 +162,25 @@ export function generate(opts, seed) {
     return out;
   };
   const place = (sp, dir, init, after) => {
-    const b = { id: g.buses.length, color: null, len: sp.len, dir, cap: capOf(sp.len), seated: 0, state: 'parked', space: sp.id, key: sp.key, slot: -1, dock: 0, after, init };
+    const b = { id: g.buses.length, color: null, len: sp.len, dir, cap: capOf(sp.len), seated: 0, state: 'parked', space: sp.id, home: sp.id, slot: -1, dock: 0, after, init };
     g.buses.push(b);
-    for (const c of sp.cells) g.occ[c] = b.id;
+    g.spaceBus[sp.id] = b.id;
     return b;
   };
+  const fail = (why) => { if (opts.onFail) opts.onFail(why); return null; };
   const inLot = () => g.buses.filter((b) => b.state === 'parked');
   const exitableNow = () => inLot().filter((b) => g.exitInfo(b).blocker < 0);
 
-  // 1) 처음부터 서 있는 버스
+  // 1) 처음부터 서 있는 버스. 길에 걸리는 칸이 많은(= 안쪽) 자리부터 채워야 빽빽하게 채울 수 있다
+  const depth = (sp) => g.lanes[sp.id][0].length + g.lanes[sp.id][1].length;
   for (let i = 0; i < nInit; i++) {
     const o = parkOptions();
-    if (!o.length) return null;
-    const [sp, d] = pick(o);
+    if (!o.length) return fail('init');
+    let total = 0;
+    const w = o.map(([sp]) => { const v = (depth(sp) + 1) ** 2; total += v; return v; });
+    let r = rnd() * total, k = 0;
+    while (k < o.length - 1 && (r -= w[k]) > 0) k++;
+    const [sp, d] = o[k];
     place(sp, d, true, 0);
   }
 
@@ -83,7 +205,7 @@ export function generate(opts, seed) {
     return true;
   };
   const send = (b) => {
-    for (const c of spaces[b.space].cells) g.occ[c] = -1;
+    g.spaceBus[b.space] = -1;
     b.space = -1;
     b.state = 'docked';
     b.sendStep = step++;
@@ -96,20 +218,20 @@ export function generate(opts, seed) {
     departures++;
     return toArrive > 0 ? arrive() : true;
   };
-  for (let i = 0; i < startArrivals && toArrive > 0; i++) if (!arrive()) return null;
+  for (let i = 0; i < startArrivals && toArrive > 0; i++) if (!arrive()) return fail('arrive');
   let guard = 0;
-  while (guard++ < 1000) {
+  while (guard++ < 2000) {
     if (!inLot().length && !held.length) {
-      if (toArrive > 0) { if (!arrive()) return null; continue; }
+      if (toArrive > 0) { if (!arrive()) return fail('arrive'); continue; }
       break;
     }
     let ex = exitableNow();
     if (held.length && (rnd() < heldServeBias || !ex.length)) {
       const b = held.splice(Math.floor(rnd() * held.length), 1)[0];
-      if (!serve(b)) return null;
+      if (!serve(b)) return fail('arrive');
       continue;
     }
-    if (!ex.length) return null;
+    if (!ex.length) return fail('stuck');
     while (held.length < maxHold && ex.length > 1 && rnd() < holdBias) {
       const b = pick(ex);
       send(b);
@@ -118,9 +240,9 @@ export function generate(opts, seed) {
     }
     const s = pick(ex);
     send(s);
-    if (!serve(s)) return null;
+    if (!serve(s)) return fail('arrive');
   }
-  if (toArrive > 0) return null;
+  if (toArrive > 0) return fail('left');
 
   // 3) 색: 슬롯에 함께 머무는 버스끼리, 그리고 줄에서 이웃한 묶음끼리는 다른 색
   const palette = COLORS.slice(0, nColors);
@@ -133,7 +255,7 @@ export function generate(opts, seed) {
       if (!(o.serveStep < b.sendStep || b.serveStep < o.sendStep)) banned.add(o.color);
     }
     const ok = palette.filter((c) => !banned.has(c));
-    if (!ok.length) return null;
+    if (!ok.length) return fail('color');
     // 덜 쓰인 색을 조금 더 선호해 색이 고르게 나오게 한다
     const used = (c) => order.filter((o) => o.color === c).length;
     ok.sort((a, c) => used(a) - used(c));
@@ -144,27 +266,33 @@ export function generate(opts, seed) {
   // 4) 손님 줄: 떠난 순서 그대로
   const queue = order.map((b) => b.color + capOf(b.len)).join(' ');
 
-  const def = {
-    map,
-    slots,
-    extra,
-    parked: g.buses.filter((b) => b.init).map((b) => [b.key, b.color, b.dir]),
-    convoy: g.buses.filter((b) => !b.init).map((b) => [b.color, b.len, b.dir, b.after]),
-    queue,
-  };
-  // 의도한 풀이를 Game의 수(move)로 옮긴다. Game에서 버스 id는 [처음 서 있는 버스들, 들어올 버스들] 순서다.
+  // Game에서 버스 id는 [처음 서 있는 버스들, 들어올 버스들] 순서다
   const idMap = new Map();
   let n = 0;
   for (const b of g.buses) if (b.init) idMap.set(b.id, n++);
   for (const b of g.buses) if (!b.init) idMap.set(b.id, n++);
-  const intended = actions.map((a) => (a.t === 'bus' ? { t: 'bus', id: idMap.get(a.bus) } : { t: 'space', id: a.space }));
-  Object.defineProperty(def, 'intended', { value: intended, enumerable: false, writable: true });
+  const keyOf = (id) => (layout.spaces ? id : spaces[id].key);
+  const def = {
+    ...layout,
+    slots,
+    extra,
+    parked: g.buses.filter((b) => b.init).map((b) => [keyOf(b.home), b.color, b.dir]),
+    convoy: g.buses.filter((b) => !b.init).map((b) => [b.color, b.len, b.dir, b.after]),
+    queue,
+    // 의도한 풀이: b번호 = 그 버스를 보낸다, s번호 = 들어온 버스를 그 칸에 세운다
+    sol: actions.map((a) => (a.t === 'bus' ? 'b' + idMap.get(a.bus) : 's' + a.space)).join(' '),
+  };
   return def;
+}
+
+/** 'b3 s12 …' → [{t:'bus',id:3}, {t:'space',id:12}, …] */
+export function parseSolution(sol) {
+  return sol.trim().split(/\s+/).filter(Boolean).map((tok) => ({ t: tok[0] === 'b' ? 'bus' : 'space', id: Number(tok.slice(1)) }));
 }
 
 /**
  * 주차를 아무 데나 해도 풀리는가? — 주차는 무작위, 나머지는 솔버가 최선으로 둔다.
- * → 끝까지 풀 수 있었던 비율 (낮을수록 "어디에 세우느냐"가 중요한 레벨)
+ * → 끝까지 풀 수 있었던 비율 (낮을수록 "어디에 세우느냐"가 중요한 레벨). 큰 레벨은 탐색 한도로 NaN이 될 수 있다
  */
 export function randomParkSurvival(def, runs = 30, seed = 11, maxNodes = 20000) {
   const rnd = mulberry32(seed);
@@ -176,7 +304,7 @@ export function randomParkSurvival(def, runs = 30, seed = 11, maxNodes = 20000) 
     g.settle();
     let alive = true;
     let guard = 0;
-    while (g.status === 'playing' && guard++ < 300) {
+    while (g.status === 'playing' && guard++ < 400) {
       const moves = g.legalMoves();
       const parks = moves.filter((m) => m.t === 'space');
       if (parks.length) {
@@ -202,8 +330,9 @@ export function randomParkSurvival(def, runs = 30, seed = 11, maxNodes = 20000) 
 export function analyze(def, opts = {}) {
   const problems = validateLevel(def);
   if (problems.length) return { ok: false, problems };
-  let path = def.intended;
-  if (path) {
+  let path;
+  if (def.sol) {
+    path = parseSolution(def.sol);
     if (!replay(def, path).ok) return { ok: false, problems: ['intended solution does not replay'] };
   } else {
     const s = solve(def, { maxNodes: 300000 });
@@ -211,8 +340,8 @@ export function analyze(def, opts = {}) {
     path = s.path;
     if (!replay(def, path).ok) return { ok: false, problems: ['replay failed'] };
   }
-  const traps = trapAnalysis(def, path, { maxNodes: opts.trapNodes ?? 30000 });
-  const win = casualWinRate(def, 200, 7);
+  const win = casualWinRate(def, opts.casualRuns ?? 200, 7);
+  const traps = opts.traps === false ? null : trapAnalysis(def, path, { maxNodes: opts.trapNodes ?? 30000 });
   const survive = opts.survival === false ? NaN : randomParkSurvival(def, opts.survivalRuns ?? 24);
   return { ok: true, moves: path.length, traps, win, survive, path };
 }
@@ -220,42 +349,15 @@ export function analyze(def, opts = {}) {
 export function formatDef(def) {
   const lines = [];
   lines.push('  {');
-  lines.push(`    map: [${def.map.map((r) => `'${r}'`).join(', ')}],`);
+  if (def.map) lines.push(`    map: [${def.map.map((r) => `'${r}'`).join(', ')}],`);
+  else lines.push(`    spaces: [${def.spaces.map((s) => `[${s.join(',')}]`).join(', ')}],`);
   lines.push(`    slots: ${def.slots}, extra: ${def.extra ?? 0},`);
-  lines.push(`    parked: [${def.parked.map((p) => `['${p[0]}', '${p[1]}', '${p[2]}']`).join(', ')}],`);
+  lines.push(`    parked: [${def.parked.map((p) => `[${typeof p[0] === 'number' ? p[0] : `'${p[0]}'`}, '${p[1]}', '${p[2]}']`).join(', ')}],`);
   lines.push(`    convoy: [${def.convoy.map((p) => `['${p[0]}', ${p[1]}, '${p[2]}', ${p[3]}]`).join(', ')}],`);
   lines.push(`    queue: '${def.queue}',`);
+  if (def.sol) lines.push(`    sol: '${def.sol}',`);
   lines.push('  },');
   return lines.join('\n');
 }
 
-// ───────────── CLI ─────────────
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const [layout, nInit, nConvoy, nColors, slots, count = '20', seed0 = '1', startArr = '0'] = process.argv.slice(2);
-  if (!LAYOUTS[layout]) {
-    console.log('layouts:', Object.keys(LAYOUTS).join(', '));
-    process.exit(1);
-  }
-  const rows = [];
-  for (let i = 0; i < +count; i++) {
-    const seed = +seed0 + i;
-    const def = generate({ map: LAYOUTS[layout], slots: +slots, nInit: +nInit, nConvoy: +nConvoy, nColors: +nColors, startArrivals: +startArr, slack: +(process.env.SLACK ?? 0), holdBias: +(process.env.HOLD ?? 0.4) }, seed);
-    if (!def) continue;
-    const a = analyze(def);
-    if (!a.ok) { rows.push({ seed, bad: a.problems.join('; ') }); continue; }
-    rows.push({ seed, a, def });
-  }
-  for (const r of rows) {
-    if (r.bad) { console.log(`seed ${r.seed}: BAD ${r.bad}`); continue; }
-    const t = r.a.traps;
-    console.log(`seed ${String(r.seed).padStart(3)}: 수 ${r.a.moves} | 캐주얼 승률 ${r.a.win.toFixed(2)} | 아무데나 주차 생존 ${r.a.survive.toFixed(2)} | 주차결정 ${t.parkDecisions}(선택지 ${t.parkChoices}) 함정결정 ${t.parkTrapDecisions} 함정칸 ${t.parkTraps} | 보내기함정 ${t.busTrapDecisions} ?${t.unknown}`);
-  }
-  if (process.env.PRINT) {
-    const want = process.env.PRINT.split(',').map(Number);
-    for (const r of rows) {
-      if (!want.includes(r.seed) || !r.def) continue;
-      console.log(formatDef(r.def));
-      console.log('   // ' + describePath(r.def, r.a.path).join(' · '));
-    }
-  }
-}
+export { describePath };

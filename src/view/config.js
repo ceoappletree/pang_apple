@@ -60,5 +60,6 @@ export const G = {
 /** 버스 길이(칸) → 실제 차체 길이 */
 export const busLength = (len) => len - 0.26;
 
-/** 화살표(U/D/L/R) → three.js rotation.y (차체 앞 = +X) */
-export const DIR_ANGLE = { R: 0, U: Math.PI / 2, L: Math.PI, D: -Math.PI / 2 };
+/** 화살표 → three.js rotation.y (차체 앞 = +X). 대각선 포함 8방향 */
+const Q = Math.PI / 4;
+export const DIR_ANGLE = { R: 0, UR: Q, U: 2 * Q, UL: 3 * Q, L: 4 * Q, DL: -3 * Q, D: -2 * Q, DR: -Q };

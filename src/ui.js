@@ -39,7 +39,7 @@ export class UI {
     this.h = handlers;
     this.el = {
       levelNo: $('level-no'), levelName: $('level-name'), left: $('left-count'), bus: $('bus-count'), chipBus: $('chip-bus'),
-      tip: $('tip'), toast: $('toast'), overlay: $('overlay'), card: $('card'), seam: $('seam'),
+      tip: $('tip'), toast: $('toast'), overlay: $('overlay'), card: $('card'), seam: $('seam'), status: $('status'),
       hint: $('btn-hint'), hintCount: $('hint-count'), slot: $('btn-slot'), slotCount: $('slot-count'), sound: $('btn-sound'),
     };
     $('btn-restart').addEventListener('click', () => this.h.restart());
@@ -52,6 +52,7 @@ export class UI {
 
   setSeam(px) {
     this.el.seam.style.top = px + 'px';
+    this.el.status.style.top = px + 'px';
     this.el.toast.style.top = px + 26 + 'px';
   }
 
