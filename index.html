@@ -50,6 +50,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* 세로 화면 한 장: 넓은 화면에서는 가운데에 세로로 선다 */
 #app {
   position: absolute; top: 0; bottom: 0; left: 50%;
+  width: min(100%, calc(100vh * 0.62));
   width: min(100%, calc(100dvh * 0.62));
   transform: translateX(-50%);
   background: var(--sky);
@@ -177,8 +178,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 2.5px solid var(--ink); background: #fff; color: var(--ink);
   box-shadow: 0 3px 0 var(--ink); font-variant-numeric: tabular-nums;
 }
-.tag-seat { border-color: var(--ink); }
-.tag-seat::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px var(--ink); vertical-align: 0; }
+.tag-seat { font-size: 13.5px; padding: 3px 7px 2px; box-shadow: 0 2px 0 var(--ink); }
 .tag-go { background: var(--green); color: #fff; text-shadow: var(--outline-thin); padding-inline: 12px; }
 .tag-ask { background: var(--sun); }
 .tag-ask::after, .tag-alert::after {

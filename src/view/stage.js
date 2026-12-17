@@ -63,6 +63,7 @@ export class Stage {
     this.bot.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 140);
     this.top.scene.fog = new THREE.Fog(SCENE.sky, 40, 90);
     this.ray = new THREE.Raycaster();
+    this.quality = 0; // 0 높음 → 2 낮음 (느린 기기에서 자동으로 내려간다)
     this.view = { w: 1, h: 1, seam: 1 };
     this.layout = null;
     this.onSeam = null;
@@ -327,7 +328,7 @@ export class Stage {
   fit(hudBottom = 100) {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, [2, 1.5, 1][this.quality]));
     this.renderer.setSize(w, h, false);
     const L = this.layout;
     if (!L) return;
@@ -370,6 +371,18 @@ export class Stage {
 
     this.view = { w, h, seam, halfW, halfH, zc, k, sin, cos };
     if (this.onSeam) this.onSeam(seam);
+  }
+
+  /** 프레임이 계속 느리면 해상도와 그림자 품질을 한 단계 낮춘다. 더 낮출 수 없으면 false */
+  lowerQuality() {
+    if (this.quality >= 2) return false;
+    this.quality++;
+    for (const p of [this.top, this.bot]) {
+      p.sun.shadow.mapSize.set(1024, 1024);
+      p.sun.shadow.map?.dispose();
+      p.sun.shadow.map = null;
+    }
+    return true;
   }
 
   /** 주차장 화면에서 (x,z)의 버스가 (dx,dz) 방향으로 얼마나 가야 화면 밖으로 완전히 나가는가 */

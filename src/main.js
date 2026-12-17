@@ -120,11 +120,18 @@ function start(saved) {
   document.fonts?.ready?.then(onResize);
 
   // 자동 점검용 (화면에는 드러나지 않는다). speed = 시간 배속
-  const debug = { world, state, load, LEVELS, speed: 1 };
+  const debug = { world, state, load, LEVELS, speed: 1, fixedQuality: false };
   let last = performance.now();
+  let frames = 0, slow = 0;
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const raw = (now - last) / 1000;
+    const dt = Math.min(0.05, raw);
     last = now;
+    // 느린 기기: 프레임이 계속 처지면 화질을 한 단계씩 낮춘다
+    if (!debug.fixedQuality && ++frames > 50 && raw < 0.5) {
+      slow = raw > 1 / 38 ? slow + 1 : Math.max(0, slow - 1);
+      if (slow > 45) { slow = 0; frames = 0; if (world.stage.lowerQuality()) world.resize(); }
+    }
     for (let i = 0; i < debug.speed; i++) world.update(dt);
     world.render();
     requestAnimationFrame(frame);

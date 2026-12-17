@@ -8,6 +8,11 @@ const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 
+// 오래된 브라우저에는 canvas roundRect가 없다 → 각진 사각형으로 대신한다
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function roundRect(x, y, w, h) { this.rect(x, y, w, h); };
+}
+
 let ENV = null;
 /** 반사에 쓸 환경맵 (Stage가 한 번 넣어 준다) */
 export function setEnvMap(tex) { ENV = tex; }
