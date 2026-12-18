@@ -16,6 +16,11 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 MATTER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js'
 FONTS = 'https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap'
+# 아티팩트 검색용 설명(누구나 볼 수 있으니 페이지에 보이는 내용만 쓴다)
+SEARCH = ('합주팡은 같은 악기 둘을 합쳐 더 큰 악기를 만드는 수박 게임 방식의 낙하 퍼즐이에요. '
+          '판 위 악기들이 같은 박자에 맞춰 함께 연주해 하나의 합주가 되고, 오케스트라, 일렉트로, 고양이 아카펠라, '
+          '중국풍, 인도, 크리스마스 캐롤 세트가 있어요. 어두운 무대에 동그란 악기 공과 박자에 맞춰 고개를 흔드는 '
+          'DJ 동물이 보여요. 머지 게임, 음악 퍼즐, 리듬 게임이라고도 해요.')
 
 
 def read(rel):
@@ -43,6 +48,7 @@ def main():
 
     page = (
         '<title>합주팡</title>\n'
+        f'<meta name="claude:search" content="{SEARCH}">\n'
         f'<link rel="stylesheet" href="{FONTS}">\n'
         f'<style>\n{read("style.css")}\n</style>\n'
         f'{body}\n'
