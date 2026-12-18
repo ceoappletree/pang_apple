@@ -58,6 +58,7 @@ cd pang_apple
 11. 진행 중인 판, 해금, 세트별 최고 점수, 클리어 기록은 localStorage(hapjupang.*)에 자동 저장되고, 다시 열면 '저장된 판 이어서' 버튼으로 불러와.
 12. 화면은 휴대폰 세로가 우선이고, 화면 글자는 모두 한국어야.
 13. 크리스마스 캐롤은 '곡 진행' 세트야(form: true). 화음이 징글벨 32마디(후렴 + 1절)를 따라가고, 선율 악기는 언제 들어오든 곡의 지금 자리를 함께 연주해. 멜로디는 저작권이 끝난 곡만 써(징글벨은 1857년 곡).
+14. '내 음악으로 연주': 시작 화면의 '내 음악' 카드에서 MIDI나 소리 파일(MP3, WAV)을 넣으면 이 기기 안에서 분석해서 곡 진행 세트(id 'mine')를 만들어. 악기는 열린 세트 중에서 골라 빌려 쓰고, 7번째 악기부터 멜로디를 연주해. 파일은 어디에도 올리지 않고 분석 결과만 localStorage(hapjupang.mine)에 저장해. (src/mymusic.js)
 
 [파일]
 - index.html, style.css: 화면
@@ -65,12 +66,13 @@ cd pang_apple
 - src/music.js: 음악 엔진(지휘, 변주 차례, 쉬기, 보컬, 합성 소리, 녹음 음량 보정)
 - src/sampler.js: 녹음 불러오기와 재생
 - src/icons.js: 악기와 고양이 그림 / src/dj.js: DJ 동물
-- src/game.js: 물리, 입력, 저장, 화면 갱신
+- src/mymusic.js: 내 음악(MIDI 읽기, 소리 분석, 세트 만들기)
+- src/game.js: 물리, 입력, 저장, 화면 갱신, 내 음악 패널
 - samples/: 녹음 파일(tools/build_samples.py 로 생성)
 - tools/build_artifact.py: 공유 플레이 링크용으로 모든 파일을 HTML 하나로 묶기
 
 [작업 방식]
-- 고친 뒤에는 가능하면 헤드리스 브라우저(Playwright + Chromium)로 index.html 을 열어 오류와 화면을 확인해. 테스트용 함수가 있어: window.__game.unlockAll(), window.__game.spawn(단계번호, x좌표), Music.status(i), Music.conductor(), Music._buses()(음량 측정용).
+- 고친 뒤에는 가능하면 헤드리스 브라우저(Playwright + Chromium)로 index.html 을 열어 오류와 화면을 확인해. 테스트용 함수가 있어: window.__game.unlockAll(), window.__game.spawn(단계번호, x좌표), Music.status(i), Music.conductor(), Music._buses()(음량 측정용). 내 음악은 page.setInputFiles('#mineFile', 파일 경로)로 파일을 넣어 시험해.
 - 너는 소리를 직접 들을 수 없으니, 소리를 바꾸면 내가 무엇을 들어 봐야 하는지 알려 줘.
 - 공유 플레이 링크: https://claude.ai/artifact/MdyRaraCwS6RzM2EQ4a7XM
   아티팩트 도구가 있으면, 고친 뒤 python3 tools/build_artifact.py 로 dist/hapjupang-artifact.html 을 만들고, 이 링크를 먼저 읽은 다음 같은 링크에 덮어써서 게시해.

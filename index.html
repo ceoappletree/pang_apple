@@ -33,6 +33,20 @@
         <h1>합주팡</h1>
         <p>같은 악기 둘이 만나면 더 큰 악기가 돼요. 판 위 악기는 모두 같은 첫 박에 맞춰 계속 연주하고, 같은 악기가 여럿이면 차례로 이어서 더 긴 가락을 들려줘요.</p>
         <div id="sets" class="sets" role="group" aria-label="세트 고르기"></div>
+        <div id="mine" class="mine" hidden>
+          <p id="mineStatus" class="mine-status" role="status" aria-live="polite"></p>
+          <div id="mineInfo" class="mine-info" hidden>
+            <p id="mineMeta" class="mine-meta"></p>
+            <ol id="mineChords" class="mine-chords" aria-label="마디별 화음"></ol>
+            <p class="mine-label">연주할 악기</p>
+            <div id="minePal" class="mine-pal" role="group" aria-label="연주할 악기"></div>
+          </div>
+          <label id="mineDrop" class="drop">
+            <input id="mineFile" type="file" accept=".mid,.midi,audio/*">
+            <b id="mineDropTitle">음악 파일 고르기</b>
+            <span>MIDI(.mid)는 멜로디·화음·드럼을 그대로 읽고, MP3·WAV 같은 소리 파일은 템포·화음·멜로디를 분석해요. 파일은 이 기기 안에서만 분석하고 어디에도 올리지 않아요.</span>
+          </label>
+        </div>
         <ol id="roster" class="roster"></ol>
         <div class="row">
           <button id="resumeBtn" class="btn" type="button" hidden>이어서 연주</button>
@@ -71,6 +85,7 @@
 </div>
 <script src="lib/matter.min.js"></script>
 <script src="src/sets.js"></script>
+<script src="src/mymusic.js"></script>
 <script src="src/icons.js"></script>
 <script src="src/sampler.js"></script>
 <script src="src/music.js"></script>

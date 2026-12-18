@@ -57,7 +57,7 @@
 
   function restoreGame(sv) {
     const i = SETS.findIndex((x) => x.id === sv.set);
-    if (i < 0 || !isOpen(i)) return false;
+    if (i < 0 || !isOpen(i) || SETS[i].empty) return false;
     useSet(i);
     newGame();
     score = sv.score | 0;
@@ -123,7 +123,7 @@
     setIdx = i;
     SET = SETS[i];
     INST = SET.instruments;
-    document.documentElement.dataset.set = SET.id;
+    document.documentElement.dataset.set = SET.theme || SET.id;
     Music.setSong(SET);
     buildChain();
   }
@@ -219,7 +219,7 @@
   }
 
   function checkUnlock(tier) {
-    if (tier < SET_RULES.UNLOCK_TIER || setIdx + 1 >= SETS.length || unlocked > setIdx) return;
+    if (tier < SET_RULES.UNLOCK_TIER || SET.open || setIdx + 1 >= SETS.length || unlocked > setIdx) return;
     unlocked = setIdx + 1;
     store.set('unlocked', unlocked);
     if (!SETS[unlocked].open) setTimeout(() => toast(`새 세트 해금: ${SETS[unlocked].name}`), 1400);
@@ -447,6 +447,7 @@
   function buildRoster(set) {
     const roster = $('roster');
     roster.textContent = '';
+    roster.hidden = !!set.empty;
     set.instruments.forEach((it) => {
       const li = document.createElement('li');
       const name = document.createElement('span');
@@ -462,21 +463,22 @@
     SETS.forEach((s, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'set' + (i === pickIdx ? ' picked' : '') + (s.open ? ' special' : '');
+      btn.className = 'set' + (i === pickIdx ? ' picked' : '') + (s.open ? ' special' : '') + (s.custom ? ' mine' : '');
       btn.id = 'set-' + s.id;
       const locked = !isOpen(i);
       btn.disabled = locked;
       btn.setAttribute('aria-pressed', String(i === pickIdx));
       const num = document.createElement('span');
       num.className = 'set-no';
-      num.textContent = (s.badge || i + 1 + '세트') + (locked ? ' · 잠김' : cleared[s.id] ? ' · 클리어' : '');
-      if (cleared[s.id]) btn.classList.add('cleared');
+      const done = cleared[s.id] && !s.empty;
+      num.textContent = (s.badge || i + 1 + '세트') + (locked ? ' · 잠김' : done ? ' · 클리어' : '');
+      if (done) btn.classList.add('cleared');
       const nm = document.createElement('span');
       nm.className = 'set-name';
       nm.textContent = s.name;
       const sub = document.createElement('span');
       sub.className = 'set-sub';
-      const best = bests[s.id] || 0;
+      const best = s.empty ? 0 : bests[s.id] || 0;
       sub.textContent = locked
         ? `${SETS[i - 1].name}에서 ${SETS[i - 1].instruments[SET_RULES.UNLOCK_TIER].name} 만들면 열려요`
         : best ? `최고 ${best.toLocaleString('ko-KR')}점` : s.blurb;
@@ -484,14 +486,115 @@
       btn.addEventListener('click', () => {
         if (locked) return;
         pickIdx = i;
-        buildSetPicker();
-        buildRoster(SETS[i]);
-        document.documentElement.dataset.set = SETS[i].id;
-        updateResume();
+        mineMsg = '';
+        refreshIntro();
       });
       box.appendChild(btn);
     });
   }
+
+  // 고른 세트에 맞춰 시작 화면(세트 카드, 악기 목록, 화면 색, 내 음악 패널, 이어서 버튼)을 다시 그린다
+  function refreshIntro() {
+    const s = SETS[pickIdx];
+    buildSetPicker();
+    buildRoster(s);
+    document.documentElement.dataset.set = s.theme || s.id;
+    renderMine();
+    updateResume();
+  }
+
+  /* ---------- 내 음악 ---------- */
+
+  let mineBusy = false, mineMsg = '';
+  function renderMine() {
+    const s = SETS[pickIdx];
+    $('mine').hidden = !s.custom;
+    $('startBtn').disabled = !!(s.empty || (s.custom && mineBusy));
+    $('mineDrop').classList.toggle('busy', mineBusy);
+    if (!s.custom) return;
+    const song = s.song;
+    if (!mineBusy) $('mineStatus').textContent = mineMsg;
+    $('mineDropTitle').textContent = song ? '다른 파일 고르기' : '음악 파일 고르기';
+    $('mineDrop').classList.toggle('compact', !!song);
+    $('mineInfo').hidden = !song || mineBusy;
+    if (!song || mineBusy) return;
+    $('mineMeta').textContent = `${song.src === 'midi' ? 'MIDI' : '소리 파일'} · ${Math.round(song.bpm)} BPM · ${song.key} · ${song.bars}마디 · 멜로디: ${song.melodyFrom}`;
+    const ol = $('mineChords');
+    ol.textContent = '';
+    song.chords.slice(0, 16).forEach((c) => { const li = document.createElement('li'); li.textContent = c; ol.appendChild(li); });
+    if (song.chords.length > 16) {
+      const li = document.createElement('li');
+      li.className = 'more';
+      li.textContent = `… ${song.chords.length - 16}마디 더`;
+      ol.appendChild(li);
+    }
+    const pal = $('minePal');
+    pal.textContent = '';
+    SETS.forEach((p, i) => {
+      if (p.custom || !isOpen(i)) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pal' + (p.id === s.palette ? ' on' : '');
+      b.setAttribute('aria-pressed', String(p.id === s.palette));
+      b.textContent = p.name;
+      b.addEventListener('click', () => {
+        if (p.id === s.palette) return;
+        song.palette = p.id;
+        MyMusic.save(song);
+        pickIdx = SETS.indexOf(MyMusic.install(song));
+        mineMsg = '';
+        refreshIntro();
+      });
+      pal.appendChild(b);
+    });
+  }
+
+  async function loadMine(file) {
+    if (mineBusy) return;
+    mineBusy = true;
+    mineMsg = '';
+    renderMine();
+    const status = $('mineStatus');
+    status.textContent = '파일 여는 중…';
+    try {
+      const song = await MyMusic.analyzeFile(file, (msg, frac) => {
+        status.textContent = `${msg}… ${Math.round(Math.max(0, Math.min(1, frac || 0)) * 100)}%`;
+      });
+      const prev = SETS[pickIdx].song;
+      song.palette = (prev && prev.palette) || 'orchestra';
+      if (!MyMusic.save(song)) song.warn = (song.warn ? song.warn + ' ' : '') + '기기에 저장하지 못해서 다시 열면 사라져요.';
+      // 새 곡이니 최고 점수, 클리어 기록, 저장된 판을 새로 시작한다
+      delete bests.mine; delete cleared.mine;
+      store.set('bests', bests); store.set('cleared', cleared);
+      if (saved && saved.set === 'mine') dropSave();
+      pickIdx = SETS.indexOf(MyMusic.install(song));
+      mineMsg = song.warn || `'${song.name}' 분석을 마쳤어요. 연주할 악기를 고르고 시작하세요.`;
+    } catch (e) {
+      mineMsg = MyMusic.errorText(e);
+    } finally {
+      mineBusy = false;
+      refreshIntro();
+      // 휴대폰에서도 결과가 보이게 스크롤한다
+      const target = $('mineInfo').hidden ? $('mineStatus') : $('mineInfo');
+      if (target.scrollIntoView) target.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    }
+  }
+
+  $('mineFile').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) loadMine(f);
+  });
+  (() => {
+    const drop = $('mineDrop');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
+    drop.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadMine(f);
+    });
+  })();
 
   function updateHud() {
     $('score').textContent = score.toLocaleString('ko-KR');
@@ -641,7 +744,7 @@
     const k = djCanvas.width / 160;
     djc.setTransform(k, 0, 0, k, 0, 0);
     DJ.draw(djc, 160, 110, {
-      animal: SET.dj, accent, setName: SET.name, phase: phase >= 1 ? 0 : phase,
+      animal: SET.dj, accent, setName: SET.short || SET.name, phase: phase >= 1 ? 0 : phase,
       beat: cond ? cond.beat : 0, bar: cond ? cond.bar : 0, playing: !!cond, time: now,
       singing: (() => { const v = Music.status(N + 1); return !!(v && v.playing && !v.resting); })(),
     });
@@ -661,10 +764,10 @@
 
   function updateResume() {
     const btn = $('resumeBtn');
-    if (inGame && !over && pickIdx === setIdx) {
+    if (inGame && !over && SETS[pickIdx] === SET) {
       btn.hidden = false;
       btn.textContent = '이어서 연주';
-    } else if (!inGame && saved && SETS[pickIdx].id === saved.set) {
+    } else if (!inGame && saved && SETS[pickIdx].id === saved.set && !SETS[pickIdx].empty) {
       btn.hidden = false;
       btn.textContent = `저장된 판 이어서 · ${(saved.score | 0).toLocaleString('ko-KR')}점`;
     } else btn.hidden = true;
@@ -674,14 +777,13 @@
     saveGame();
     pickIdx = setIdx;
     playing = false;
-    buildSetPicker();
-    buildRoster(SETS[pickIdx]);
-    updateResume();
+    refreshIntro();
     $('intro').hidden = false;
     $('over').hidden = true;
   }
 
   $('startBtn').addEventListener('click', () => {
+    if (SETS[pickIdx].empty || mineBusy) return;
     Music.init();
     useSet(pickIdx);
     readAccent();
@@ -698,7 +800,7 @@
       toast('저장된 판을 불러왔어요');
     }
     $('intro').hidden = true;
-    document.documentElement.dataset.set = SET.id;
+    document.documentElement.dataset.set = SET.theme || SET.id;
     readAccent();
     playing = true;
   });
@@ -721,18 +823,16 @@
 
   pickIdx = unlocked;
   // 아직 안 해 본 특별 세트가 있으면 그것부터 보여 준다
-  const fresh = SETS.findIndex((x) => x.open && !bests[x.id]);
+  const fresh = SETS.findIndex((x) => x.open && !x.custom && !bests[x.id]);
   if (fresh >= 0) pickIdx = fresh;
   if (saved) {
     const si = SETS.findIndex((x) => x.id === saved.set);
-    if (si >= 0 && isOpen(si)) pickIdx = si; else saved = null;
+    if (si >= 0 && isOpen(si) && !SETS[si].empty) pickIdx = si; else saved = null;
   }
   useSet(pickIdx);
   readAccent();
   buildBaton();
-  buildSetPicker();
-  buildRoster(SET);
-  updateResume();
+  refreshIntro();
   setupWorld();
   current = randomTier(); next = randomTier();
   updateHud();

@@ -744,12 +744,13 @@
     const m = {};
     let pos = 0;
     for (const tok of str.trim().split(/\s+/)) {
+      // 'E5:4+8' = 이 마디에서 4칸, 다음 마디로 8칸 더 이어지는 음
       const [name, len] = tok.split(':');
-      const l = parseInt(len, 10);
+      const [l, tie] = len.split('+').map((x) => parseInt(x, 10));
       if (name !== 'r') {
         const mm = /^([A-G])(b|#)?(\d)$/.exec(name);
         const n = 12 * (parseInt(mm[3], 10) + 1) + NOTE_PC[mm[1]] + (mm[2] === 'b' ? -1 : mm[2] === '#' ? 1 : 0);
-        m[pos] = [n, l];
+        m[pos] = [n, l + (tie || 0)];
       }
       pos += l;
     }
