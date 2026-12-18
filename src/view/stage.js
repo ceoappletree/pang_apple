@@ -149,6 +149,7 @@ export class Stage {
     grp.add(flatMesh(flatRoundedRect(sw, sh, corner), SCENE.lotSlab, 0.018));
     const fills = [], lines = [];
     for (const sp of game.spaces) {
+      if (game.obstacleAt(sp.id) === 'wall') continue; // 화단 자리는 주차 칸으로 그리지 않는다
       const [cx, cz] = L.spaceCenter(sp);
       const turn = rad(sp.angle);
       const f = flatRoundedRect(sp.len - 0.1, 0.9, 0.15); f.rotateY(turn); f.translate(cx, 0, cz); fills.push(f);

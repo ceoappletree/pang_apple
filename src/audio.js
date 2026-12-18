@@ -75,5 +75,7 @@ const SOUNDS = {
   win: (s) => [523, 659, 784, 1047, 1319].forEach((f, i) => s.tone(f, 0.22, { type: 'triangle', vol: 0.17, delay: i * 0.1 })),
   fail: (s) => [392, 330, 262].forEach((f, i) => s.tone(f, 0.26, { type: 'triangle', vol: 0.15, delay: i * 0.16 })),
   tap: (s) => s.tone(700, 0.04, { vol: 0.08 }),
+  thaw: (s) => { s.noise(0.2, { vol: 0.11, freq: 5200, type: 'highpass' }); [1568, 2093, 2637].forEach((f, i) => s.tone(f, 0.1, { vol: 0.08, delay: i * 0.045 })); },
+  reveal: (s) => [659, 880, 1175].forEach((f, i) => s.tone(f, 0.1, { type: 'triangle', vol: 0.12, delay: i * 0.06 })),
   dock: (s) => s.tone(240, 0.07, { vol: 0.14, to: 170 }),
 };

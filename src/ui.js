@@ -157,13 +157,16 @@ export class UI {
   }
 
   showLose(reason, canRevive) {
-    const parking = reason === 'parking';
+    // parking 들어온 버스가 설 칸이 없다 / slots 슬롯이 가득 찼다 / stuck 내보낼 수 있는 버스가 없다
+    const text = {
+      parking: ['설 자리가 없어요', '주차 실패!', '들어온 버스가 들어갈 칸이 없습니다. 버스를 세울 때 <b>다음 버스가 들어올 길</b>을 남겨 두세요.'],
+      slots: ['슬롯이 가득 찼어요', '출발 실패!', '슬롯의 버스들이 태울 손님이 맨 앞에 없습니다. <b>먼저 태울 버스</b>가 막히지 않게 세워 보세요.'],
+      stuck: ['움직일 버스가 없어요', '꼼짝 못 해요!', '나갈 수 있는 버스가 없습니다. 얼음이나 자물쇠가 풀릴 때까지 <b>다른 버스가 나갈 길</b>을 남겨 두세요.'],
+    }[reason] ?? ['', '실패!', ''];
     this._show(`
-      <h1 class="ribbon red"><small>${parking ? '설 자리가 없어요' : '슬롯이 가득 찼어요'}</small>${parking ? '주차 실패!' : '출발 실패!'}</h1>
+      <h1 class="ribbon red"><small>${text[0]}</small>${text[1]}</h1>
       <div class="card-body">
-        <p class="lead">${parking
-          ? '들어온 버스가 들어갈 칸이 없습니다. 버스를 세울 때 <b>다음 버스가 들어올 길</b>을 남겨 두세요.'
-          : '슬롯의 버스들이 태울 손님이 맨 앞에 없습니다. <b>먼저 태울 버스</b>가 막히지 않게 세워 보세요.'}</p>
+        <p class="lead">${text[2]}</p>
         ${canRevive ? '<button class="btn" data-act="revive">슬롯 열고 계속하기</button>' : ''}
         <button class="btn${canRevive ? ' sub' : ''}" data-act="again">다시 하기</button>
         <button class="btn sub" data-act="levels">레벨 고르기</button>

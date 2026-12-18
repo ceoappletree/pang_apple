@@ -196,6 +196,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .tag-alert { background: var(--red); color: #fff; text-shadow: var(--outline-thin); animation: wiggle .5s ease-in-out infinite; }
 .tag-next { font-size: 12.5px; padding: 3px 8px 2px; box-shadow: 0 2px 0 var(--ink); }
+.tag { display: flex; align-items: center; gap: 4px; }
+.tag svg { width: 14px; height: 14px; flex: none; }
+/* 장치 꼬리표: 버스(칸)에 붙여 그린다 — 얼음·공사는 남은 수, 물음표, 자물쇠와 열쇠는 짝 색(--c) */
+.tag-ice, .tag-q, .tag-lock, .tag-key, .tag-work {
+  font-size: 14px; padding: 2px 6px 1px; gap: 2px; border-width: 2px; box-shadow: 0 2px 0 var(--ink);
+}
+.tag-ice { background: #dff5ff; color: #0c4f7d; border-color: #0c4f7d; box-shadow: 0 2px 0 #0c4f7d; }
+.tag-q { background: #343a55; color: #fff; padding-inline: 8px; }
+.tag-lock, .tag-key { background: var(--c); padding: 3px 4px; }
+.tag-work { background: var(--sun); }
 @keyframes wiggle { 0%, 100% { rotate: -4deg; } 50% { rotate: 4deg; } }
 
 /* ── 안내 카드 ── */

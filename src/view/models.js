@@ -173,7 +173,7 @@ function paintedGeometry(colorKey, len) {
   const key = colorKey + len;
   if (paintedCache.has(key)) return paintedCache.get(key);
   const p = busParts(len);
-  const base = new THREE.Color(PALETTE[colorKey]);
+  const base = new THREE.Color(colorKey === 'q' ? MYSTERY : PALETTE[colorKey]); // 'q' = 색을 숨긴 물음표 버스
   const geo = merge([
     tint(p.body.clone(), base),
     tint(p.skirt.clone(), base.clone().multiplyScalar(0.62)),
@@ -184,9 +184,17 @@ function paintedGeometry(colorKey, len) {
   return geo;
 }
 
+/** 물음표 버스(색을 숨긴 버스)의 차체 색 */
+export const MYSTERY = 0x8a90a6;
+/** 열쇠·자물쇠 짝 번호에 따른 색: 금 · 은 · 구리 */
+export const KEY_COLORS = [0xffc61a, 0xdfe6f2, 0xf08a52];
+export const keyColor = (k) => KEY_COLORS[(Math.max(1, k) - 1) % KEY_COLORS.length];
+
 const shared = {};
 function sharedMaterials() {
   if (shared.details) return shared;
+  shared.prop = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0, envMap: ENV, envMapIntensity: 0.12 });
+  shared.metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.55, envMap: ENV, envMapIntensity: 0.7 });
   shared.paint = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.36, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.2, envMap: ENV, envMapIntensity: 0.22 });
   shared.details = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.05, envMap: ENV, envMapIntensity: 0.35 });
   shared.blob = new THREE.MeshBasicMaterial({ map: blobTexture(), color: 0x161b36, transparent: true, opacity: 0.4, depthWrite: false });
@@ -243,6 +251,148 @@ export function blobTexture() {
   ctx.fill();
   _blobTex = new THREE.CanvasTexture(c);
   return _blobTex;
+}
+
+// ───────────── 장치(기믹) ─────────────
+// 길이 방향 = +X (버스와 같다). 모양마다 지오메트리를 한 번만 만들어 함께 쓴다.
+
+const propCache = new Map();
+function propMesh(key, build, material, cast = true) {
+  let geo = propCache.get(key);
+  if (!geo) { geo = merge(build()); propCache.set(key, geo); }
+  const m = new THREE.Mesh(geo, material);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  m.userData.sharedGeometry = true;
+  m.userData.sharedMaterial = true;
+  return m;
+}
+
+/** 화단: 칸 하나를 차지하는 나무 틀에 덤불과 꽃. 치울 수 없는 장애물 */
+export function makePlanter(len) {
+  return propMesh('planter' + len, () => {
+    const L = len - 0.2, W = 0.8;
+    const parts = [
+      tint(part(new RoundedBoxGeometry(L, 0.3, W, 4, 0.09), 0, 0.15, 0), 0xc17a45),             // 나무 틀
+      tint(part(new RoundedBoxGeometry(L - 0.14, 0.08, W - 0.14, 3, 0.03), 0, 0.29, 0), 0x70492c), // 흙
+    ];
+    const n = len === 2 ? 5 : 8;
+    for (let i = 0; i < n; i++) {
+      const x = -L / 2 + 0.3 + ((L - 0.6) * i) / (n - 1);
+      const z = i % 2 ? 0.14 : -0.14;
+      const r = 0.2 + 0.03 * ((i * 7) % 3);
+      parts.push(tint(part(new THREE.IcosahedronGeometry(r, 1), x, 0.33 + r * 0.5, z), i % 3 === 1 ? 0x45c25a : 0x2fa647));
+    }
+    const petals = [0xff6fae, 0xffd640, 0xffffff];
+    for (let i = 0; i < n + 3; i++) {
+      const x = -L / 2 + 0.26 + (L - 0.52) * ((i * 0.618) % 1);
+      const z = (((i * 0.37) % 1) - 0.5) * (W - 0.34);
+      parts.push(tint(part(new THREE.SphereGeometry(0.065, 8, 6), x, 0.62 + 0.05 * (i % 2), z), petals[i % 3]));
+    }
+    return parts;
+  }, sharedMaterials().prop);
+}
+
+let _hazard = null;
+/** 노랑·검정 빗금 (공사 중인 칸의 바닥) */
+function hazardTexture() {
+  if (_hazard) return _hazard;
+  const S = 64, P = 32;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffcf33';
+  ctx.fillRect(0, 0, S, S);
+  ctx.fillStyle = '#2a2d44';
+  for (let k = -S; k < S * 2; k += P) {
+    ctx.beginPath();
+    ctx.moveTo(k, 0); ctx.lineTo(k + P / 2, 0); ctx.lineTo(k + P / 2 - S, S); ctx.lineTo(k - S, S);
+    ctx.closePath();
+    ctx.fill();
+  }
+  _hazard = canvasTexture(c, true);
+  return _hazard;
+}
+
+/** 공사 중: 빗금 바닥 + 줄무늬 가로막 + 고깔 둘. 버스가 정해진 수만큼 떠나면 치워진다 */
+export function makeWorkZone(len) {
+  const g = new THREE.Group();
+  const floor = new THREE.Mesh(flatRoundedRect(len - 0.1, 0.9, 0.15), new THREE.MeshBasicMaterial({ map: hazardTexture(), transparent: true, opacity: 0.9, depthWrite: false }));
+  floor.position.y = 0.027;
+  floor.renderOrder = 1;
+  g.add(floor);
+  g.add(propMesh('work' + len, () => {
+    const parts = [];
+    const ex = len / 2 - 0.4;
+    for (const s of [-1, 1]) {
+      parts.push(tint(part(new THREE.BoxGeometry(0.34, 0.04, 0.34), s * ex, 0.02, 0), 0xe0600f));        // 고깔 받침
+      parts.push(tint(part(new THREE.ConeGeometry(0.14, 0.44, 14), s * ex, 0.26, 0), 0xff7a1a));         // 고깔
+      parts.push(tint(part(new THREE.CylinderGeometry(0.062, 0.094, 0.1, 14), s * ex, 0.27, 0), 0xffffff)); // 흰 띠
+    }
+    // 가로막: 주황·흰 줄무늬 널빤지와 다리
+    const bl = len - 1.36, seg = 5;
+    for (let i = 0; i < seg; i++) {
+      parts.push(tint(part(new THREE.BoxGeometry(bl / seg + 0.002, 0.13, 0.24), -bl / 2 + (bl * (i + 0.5)) / seg, 0.34, 0), i % 2 ? 0xffffff : 0xff7a1a));
+    }
+    for (const s of [-1, 1]) parts.push(tint(part(new THREE.BoxGeometry(0.06, 0.3, 0.3), s * (bl / 2 - 0.05), 0.15, 0), 0x565b72));
+    return parts;
+  }, sharedMaterials().prop));
+  return g;
+}
+
+/** 얼음 덩어리: 버스를 통째로 감싼다. 재질은 덩어리마다 따로 둔다 (녹을 때 흐려지게) */
+export function makeIce(len) {
+  const L = busLength(len) + 0.2, H = G.busH + 0.26, W = G.busW + 0.2;
+  const g = new THREE.Group();
+  let geo = propCache.get('ice' + len);
+  if (!geo) { geo = new RoundedBoxGeometry(L, H, W, 3, 0.13); propCache.set('ice' + len, geo); }
+  const mat = new THREE.MeshPhysicalMaterial({ color: 0xb5e4ff, transparent: true, opacity: 0.3, roughness: 0.12, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.1, envMap: ENV, envMapIntensity: 0.45, depthWrite: false });
+  const block = new THREE.Mesh(geo, mat);
+  block.position.y = G.busY + H / 2 - 0.05;
+  block.renderOrder = 3;
+  block.userData.sharedGeometry = true;
+  g.add(block);
+  // 서리: 모서리에 얹힌 흰 얼음 조각 (윤곽이 또렷해진다)
+  const frost = propMesh('frost' + len, () => {
+    const parts = [];
+    const top = G.busY + H - 0.06;
+    const spots = [[L / 2 - 0.16, W / 2 - 0.12, 0.13], [-L / 2 + 0.2, -W / 2 + 0.14, 0.15], [L / 2 - 0.5, -W / 2 + 0.1, 0.09], [-L / 2 + 0.55, W / 2 - 0.1, 0.1], [0.1, W / 2 - 0.06, 0.08]];
+    for (const [x, z, r] of spots) parts.push(tint(part(new THREE.IcosahedronGeometry(r, 0), x, top, z, 0.4, x * 3, 0.2), 0xf4fbff));
+    return parts;
+  }, sharedMaterials().prop, false);
+  g.add(frost);
+  g.userData.fadeMaterial = mat;
+  return g;
+}
+
+/** 자물쇠가 걸린 버스: 차체를 묶은 쇠사슬 두 줄과 자물쇠 (k = 짝 번호 → 자물쇠 색) */
+export function makeChains(len, k = 1) {
+  const col = keyColor(k);
+  return propMesh('chain' + len + '-' + col, () => {
+    const L = busLength(len), W = G.busW, H = G.busH, Y = G.busY;
+    const parts = [];
+    for (const x of [L / 2 - 0.4, -L / 2 + 0.4]) parts.push(tint(part(new RoundedBoxGeometry(0.11, H + 0.1, W + 0.1, 2, 0.04), x, Y + H / 2 + 0.02, 0), 0x4a4f66));
+    // 뒤쪽 사슬 위에 얹힌 자물쇠
+    const x = -L / 2 + 0.4, y = Y + H + 0.1;
+    parts.push(tint(part(new RoundedBoxGeometry(0.2, 0.08, 0.26, 2, 0.03), x, y, 0.03), col));
+    parts.push(tint(part(new THREE.TorusGeometry(0.075, 0.026, 6, 14, Math.PI), x, y, -0.1, Math.PI / 2, 0, Math.PI), 0x8f95ab));
+    return parts;
+  }, sharedMaterials().metal);
+}
+
+/** 열쇠 버스: 지붕 뒤쪽에 가로로 놓인 열쇠 (k = 짝 번호 → 열쇠 색) */
+export function makeKey(len, k = 1) {
+  const col = keyColor(k);
+  return propMesh('key' + len + '-' + col, () => {
+    const L = busLength(len);
+    const x = -L / 2 + (len === 3 ? 0.34 : 0.3), y = G.busY + G.busH + (len === 3 ? 0.16 : 0.1);
+    return [
+      tint(part(new THREE.TorusGeometry(0.095, 0.036, 8, 18), x, y, -0.16, Math.PI / 2, 0, 0), col), // 손잡이 고리
+      tint(part(new THREE.BoxGeometry(0.06, 0.05, 0.36), x, y, 0.11), col),                           // 몸통
+      tint(part(new THREE.BoxGeometry(0.11, 0.05, 0.06), x + 0.07, y, 0.17), col),                    // 이
+      tint(part(new THREE.BoxGeometry(0.09, 0.05, 0.05), x + 0.06, y, 0.265), col),
+    ];
+  }, sharedMaterials().metal);
 }
 
 // ───────────── 승객 ─────────────

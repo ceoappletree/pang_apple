@@ -5,21 +5,30 @@ import { solve } from '../solver.js';
 import { PALETTE, G, busLength, DIR_ANGLE } from './config.js';
 import { fillet, sCurve, Path, ease, trapezoid } from './paths.js';
 import { turnPenalty } from './route.js';
-import { makeBus, flatRoundedRect, flatRoundedOutline, flatArrow, flatCross } from './models.js';
+import { makeBus, makePlanter, makeWorkZone, makeIce, makeChains, makeKey, keyColor, flatRoundedRect, flatRoundedOutline, flatArrow, flatCross } from './models.js';
 import { Crowd } from './crowd.js';
 import { Stage, disposeGroup } from './stage.js';
 
 const _s = {};
 const RED = new THREE.Color(0xff2a2a);
+// 장치 꼬리표에 넣는 작은 그림
+const ICON = {
+  ice: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5v19M3.8 7.2l16.4 9.6M20.2 7.2 3.8 16.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 11V7.6a4.5 4.5 0 0 1 9 0V11" fill="none" stroke="currentColor" stroke-width="3"/><rect x="4.5" y="10.5" width="15" height="11" rx="2.6" fill="currentColor"/></svg>',
+  key: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.3" cy="12" r="4.3" fill="none" stroke="currentColor" stroke-width="3"/><path d="M11.6 12H22M17.6 12v4.2M21.4 12v3.2" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>',
+  cone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 6.6 17.5h10.8L12 2.5z" fill="currentColor"/><rect x="3.5" y="18.3" width="17" height="3.2" rx="1.2" fill="currentColor"/></svg>',
+};
+const BADGES = new Set(['ice', 'q', 'lock', 'key', 'work']); // 버스 위가 아니라 버스(칸)에 붙여 그리는 꼬리표
 const REDUCED = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 class BusActor {
   constructor(world, bus) {
     this.world = world;
     this.bus = bus;
-    this.obj = makeBus(bus.color, bus.len);
+    this.obj = makeBus(bus.mystery && !bus.revealed ? 'q' : bus.color, bus.len); // 물음표 버스는 색을 숨긴다
     this.inner = this.obj.userData.inner;
     this.len = this.obj.userData.length;
+    this.decor = {}; // 장치 장식: ice 얼음 덩어리, chain 사슬, key 열쇠
     this.x = 0; this.z = 0; this.angle = 0;
     this.steps = [];
     this.stepT = 0;
@@ -30,6 +39,49 @@ class BusActor {
     this.hop = 0;      // 제자리 점프 (1 → 0)
     this.gone = false;
     world.stage.actors.add(this.obj);
+    const g = world.game;
+    if (bus.key) this.addDecor('key', makeKey(bus.len, bus.key));
+    if (bus.lock && !g.keyUsed(bus.lock)) this.addDecor('chain', makeChains(bus.len, bus.lock));
+    if (g.iceLeft(bus) > 0) this.addDecor('ice', makeIce(bus.len));
+  }
+
+  /** 장치 꼬리표가 놓일 자리: 버스 꽁무니 쪽 (화살표를 가리지 않게) */
+  get badgeOffset() {
+    const [dx, dz] = DIR_VEC[this.bus.dir];
+    const d = this.len / 2 - 0.42;
+    return [-dx * d, -dz * d];
+  }
+
+  addDecor(name, obj) {
+    this.decor[name] = obj;
+    this.inner.add(obj);
+  }
+
+  /** 장치 장식을 떼어 낸다 (부풀며 흐려진다) */
+  dropDecor(name) {
+    const obj = this.decor[name];
+    if (!obj) return;
+    delete this.decor[name];
+    const mat = obj.userData.fadeMaterial;
+    const o0 = mat ? mat.opacity : 1;
+    this.world.tween(0.32, (t) => {
+      obj.scale.setScalar(1 + t * (mat ? 0.22 : -0.9));
+      if (mat) mat.opacity = o0 * (1 - t);
+    }, () => { obj.parent?.remove(obj); mat?.dispose(); });
+  }
+
+  /** 차체를 다른 색으로 바꾼다 (물음표 버스의 색이 드러날 때) */
+  setModel(colorKey) {
+    const old = this.obj;
+    const obj = makeBus(colorKey, this.bus.len);
+    obj.position.copy(old.position);
+    obj.rotation.copy(old.rotation);
+    for (const d of Object.values(this.decor)) obj.userData.inner.add(d);
+    old.parent?.add(obj);
+    old.parent?.remove(old);
+    old.userData.bodyMat.dispose();
+    this.obj = obj;
+    this.inner = obj.userData.inner;
   }
 
   place(x, z, angle) { this.x = x; this.z = z; this.angle = angle; this.sync(); }
@@ -91,6 +143,7 @@ class BusActor {
     this.gone = true;
     this.obj.parent?.remove(this.obj);
     this.obj.userData.bodyMat.dispose();
+    for (const d of Object.values(this.decor)) d.userData.fadeMaterial?.dispose();
   }
 }
 
@@ -133,6 +186,7 @@ export class World {
     for (const el of this.labels.values()) el.remove();
     this.labels.clear();
     disposeGroup(this.fxGroup);
+    this.obstacles = new Map();
     this.highlights = [];
     this.hintRing = null;
     this.hintMove = null;
@@ -162,6 +216,7 @@ export class World {
     });
 
     this.buildHighlights();
+    this.buildObstacles();
     for (const b of game.buses) {
       if (b.state !== 'parked') continue;
       const a = new BusActor(this, b);
@@ -172,8 +227,40 @@ export class World {
     this.stage.fit(this.hud);
     this.idle = 0;
     this.syncConvoy(true);
+    this.loading = true; // 시작하자마자 드러나는 물음표 버스는 소리 없이 바꾼다
     game.start();
+    this.loading = false;
+    for (const a of this.actors.values()) this.refreshBadge(a);
     this.refreshBay();
+  }
+
+  /** 장애물: 화단(치울 수 없음)과 공사 중인 칸(버스가 정해진 수만큼 떠나면 치워짐) */
+  buildObstacles() {
+    const g = this.game, L = this.L;
+    for (const sp of g.spaces) {
+      const kind = g.obstacleAt(sp.id);
+      if (!kind) continue;
+      const [cx, cz] = L.spaceCenter(sp);
+      const obj = kind === 'wall' ? makePlanter(sp.len) : makeWorkZone(sp.len);
+      obj.position.set(cx, 0, cz);
+      obj.rotation.y = THREE.MathUtils.degToRad(sp.angle);
+      this.fxGroup.add(obj);
+      const o = { kind, obj, anchor: { x: cx, z: cz } };
+      this.obstacles.set(sp.id, o);
+      if (kind === 'work') this.setLabel(o.anchor, String(g.workLeft(sp.id)), 'work', ICON.cone);
+    }
+  }
+
+  /** 주차된 버스의 장치 꼬리표: 얼음(남은 수) · 자물쇠 · 물음표 · 열쇠 */
+  refreshBadge(a) {
+    const g = this.game, b = a.bus;
+    if (b.state !== 'parked') return;
+    const ice = g.iceLeft(b);
+    if (ice > 0) this.setLabel(a, String(ice), 'ice', ICON.ice);
+    else if (b.lock && !g.keyUsed(b.lock)) this.setLabel(a, '', 'lock', ICON.lock, keyColor(b.lock));
+    else if (b.mystery && !b.revealed) this.setLabel(a, '?', 'q');
+    else if (b.key) this.setLabel(a, '', 'key', ICON.key, keyColor(b.key));
+    else this.removeLabel(a);
   }
 
   resize() {
@@ -265,6 +352,7 @@ export class World {
         // 화살표 방향으로 주차장을 빠져나와, 둘레 길을 따라 위쪽 슬롯까지 이어서 달린다
         const a = this.actors.get(e.id);
         const path = this.pathToSlot(a, e.slot);
+        this.removeLabel(a); // 열쇠 꼬리표 등
         a.pop = 1;
         this.ui.sfx('go');
         a.run([
@@ -355,10 +443,77 @@ export class World {
         this.refreshBay();
         break;
       }
-      case 'parked':
+      case 'parked': {
+        const a = this.actors.get(e.id);
+        if (a) this.refreshBadge(a);
         this.refreshBay();
         this.refreshHud();
         break;
+      }
+      // ── 장치 ──
+      case 'departed':
+        // 떠난 버스 수가 늘었다 → 얼음과 공사의 남은 수를 고쳐 적는다
+        for (const a of this.actors.values()) if (a.bus.ice && a.bus.state === 'parked') this.refreshBadge(a);
+        for (const [sid, o] of this.obstacles) {
+          if (o.kind === 'work' && g.obstacleAt(sid) === 'work') this.setLabel(o.anchor, String(g.workLeft(sid)), 'work', ICON.cone);
+        }
+        break;
+      case 'thaw': {
+        const a = this.actors.get(e.id);
+        if (a) { a.dropDecor('ice'); a.pop = 1; this.refreshBadge(a); }
+        this.ui.sfx('thaw');
+        break;
+      }
+      case 'frozen': {
+        const a = this.actors.get(e.id);
+        if (a) a.shake = 0.3;
+        this.ui.sfx('deny');
+        this.ui.toast(`꽁꽁 얼었어요. 버스 ${e.left}대가 더 떠나야 녹아요`);
+        break;
+      }
+      case 'locked': {
+        const a = this.actors.get(e.id);
+        if (a) a.shake = 0.3;
+        const kb = g.buses[e.key];
+        const k = this.actors.get(e.key);
+        if (k && kb && kb.state === 'parked') k.hop = 1;
+        this.ui.sfx('deny');
+        this.ui.toast(kb && kb.state === 'parked' ? '열쇠 버스를 먼저 내보내세요' : '열쇠 버스가 들어오면 세웠다가 내보내세요');
+        break;
+      }
+      case 'unlock': {
+        let any = false;
+        for (const id of e.ids) {
+          const a = this.actors.get(id);
+          if (!a) continue;
+          a.dropDecor('chain');
+          a.pop = 1;
+          this.refreshBadge(a);
+          any = true;
+        }
+        if (any) { this.ui.sfx('unlock'); this.ui.toast('자물쇠가 풀렸어요!'); }
+        break;
+      }
+      case 'reveal': {
+        const a = this.actors.get(e.id);
+        if (!a) break;
+        a.setModel(a.bus.color);
+        this.refreshBadge(a);
+        if (!this.loading) { a.pop = 1; a.hop = 0.7; this.ui.sfx('reveal'); }
+        break;
+      }
+      case 'workDone': {
+        const o = this.obstacles.get(e.space);
+        if (o) {
+          this.obstacles.delete(e.space);
+          this.removeLabel(o.anchor);
+          this.tween(0.3, (t) => { o.obj.scale.setScalar(Math.max(0.001, 1 - ease.inOut(t))); }, () => { this.fxGroup.remove(o.obj); });
+        }
+        this.ui.sfx('unlock');
+        this.ui.toast('공사가 끝났어요. 칸이 열렸어요!');
+        this.refreshBay();
+        break;
+      }
       case 'bump': {
         const a = this.actors.get(e.id);
         const blocker = this.actors.get(e.blocker);
@@ -394,7 +549,7 @@ export class World {
         const h = this.highlights[e.space];
         if (h) h.deny = 0.5;
         this.ui.sfx('deny');
-        this.ui.toast(e.reason === 'deadlock' ? '마주 보고 서면 둘 다 못 나가요' : e.reason === 'path' ? '들어갈 길이 막혀 있어요' : '이 버스가 설 수 없는 칸이에요');
+        this.ui.toast(e.reason === 'wall' ? '화단을 보고 서면 나갈 수 없어요' : e.reason === 'deadlock' ? '마주 보고 서면 둘 다 못 나가요' : e.reason === 'path' ? '들어갈 길이 막혀 있어요' : '이 버스가 설 수 없는 칸이에요');
         break;
       }
       case 'slotUnlocked':
@@ -411,7 +566,7 @@ export class World {
         const bay = g.bayBus();
         const a = bay ? this.actors.get(bay.id) : null;
         if (e.reason === 'parking' && a) { a.shake = 0.9; a.flash = 1; this.ui.sfx('honk'); this.after(0.35, () => this.ui.sfx('honk')); }
-        else { this.ui.slotsFull(); this.ui.sfx('fail'); }
+        else { if (e.reason === 'slots') this.ui.slotsFull(); this.ui.sfx('fail'); }
         this.after(1.0, () => this.ui.lose(e.reason, e.canRevive));
         break;
       }
@@ -534,7 +689,7 @@ export class World {
       if (!waiting) { h.mode = 'off'; h.grp.visible = false; continue; }
       const info = g.entryInfo(waiting, sp);
       const ok = info.ok;
-      const blockedSpace = !ok && (info.reason === 'path' || info.reason === 'deadlock');
+      const blockedSpace = !ok && (info.reason === 'path' || info.reason === 'deadlock' || info.reason === 'wall');
       h.mode = ok ? 'ok' : blockedSpace ? 'blocked' : 'off';
       h.grp.visible = ok || blockedSpace;
       for (const m of [h.fill, h.rim, h.arrow, h.arrowEdge]) m.visible = ok;
@@ -562,7 +717,7 @@ export class World {
       if (eligible === 0) {
         this.setLabel(a, '자리 없음!', 'alert');
         if (justArrived) { a.shake = 0.5; this.ui.sfx('honk'); this.ui.toast('설 자리가 없어요! 길을 터 주세요'); }
-      } else this.setLabel(a, '어디에 세울까요?', 'ask');
+      } else this.setLabel(a, '어디에 세울까요?', 'ask', waiting.key ? ICON.key : '');
     }
     this.bayStuck = !!waiting && eligible === 0;
     this.refreshHud();
@@ -584,20 +739,28 @@ export class World {
     // 다음에 들어올 버스에 꼬리표를 단다
     if (up.length) {
       const a = this.actors.get(up[0].id);
-      if (a) this.setLabel(a, '다음', 'next');
+      if (a) this.setLabel(a, '다음', 'next', up[0].key ? ICON.key : '');
     }
   }
 
-  setLabel(actor, text, kind) {
+  /**
+   * 꼬리표를 단다. actor는 버스이거나 { x, z } 자리(공사 중인 칸)다.
+   * icon = 글자 앞에 넣을 작은 그림(ICON), color = 바탕색(없으면 버스 색)
+   */
+  setLabel(actor, text, kind, icon = '', color = null) {
     let el = this.labels.get(actor);
     if (!el) {
       el = document.createElement('div');
       this.labelLayer.appendChild(el);
       this.labels.set(actor, el);
     }
-    if (el.textContent !== text) el.textContent = text;
+    // 글자와 그림은 모두 코드에 적힌 것만 쓴다 (바깥에서 온 문자열을 넣지 않는다)
+    const html = icon + (text ? `<span>${text}</span>` : '');
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
     el.className = 'tag tag-' + kind;
-    el.style.setProperty('--c', '#' + new THREE.Color(PALETTE[actor.bus.color]).getHexString());
+    el._badge = BADGES.has(kind);
+    const c = color ?? (actor.bus ? PALETTE[actor.bus.color] : 0xffffff);
+    el.style.setProperty('--c', '#' + new THREE.Color(c).getHexString());
   }
 
   removeLabel(actor) {
@@ -628,7 +791,7 @@ export class World {
       }
       return best;
     };
-    const parkedAt = (sp) => { const id = g.spaceBus[sp.id]; return id >= 0 && g.buses[id].state === 'parked'; };
+    const parkedAt = (sp) => { const b = g.buses[g.spaceBus[sp.id]]; return !!b && b.state === 'parked'; }; // 장애물이 놓인 칸은 버스가 아니다
     // 주차된 버스 (지붕 높이에서 판정)
     const busSpace = pickSpace(hit.at(0.5), 0.07, parkedAt);
     if (busSpace >= 0) { this.tapBus(g.spaceBus[busSpace]); return; }
@@ -639,6 +802,15 @@ export class World {
     if (empty >= 0) {
       const bay = g.bayBus();
       if (bay && bay.state === 'bay') g.tapSpace(empty);
+      return;
+    }
+    // 장애물을 누르면 왜 못 쓰는지 알려 준다
+    const obs = pickSpace(p, 0.05, (sp) => !!g.obstacleAt(sp.id));
+    if (obs >= 0) {
+      const o = this.obstacles.get(obs);
+      if (o) this.tween(0.25, (t) => { o.obj.scale.setScalar(1 + Math.sin(t * Math.PI) * 0.08); });
+      this.ui.sfx('deny');
+      this.ui.toast(g.obstacleAt(obs) === 'wall' ? '화단은 치울 수 없어요' : `공사 중! 버스 ${g.workLeft(obs)}대가 더 떠나면 열려요`);
       return;
     }
     // + 슬롯
@@ -795,7 +967,15 @@ export class World {
   updateLabels() {
     const p = {};
     const w = this.stage.view.w;
+    // 장치 꼬리표는 버스에 붙여 그리고, 화면이 넓게 잡힌(버스가 작은) 레벨에서는 함께 작아진다
+    const bs = Math.max(0.62, Math.min(1, this.stage.view.k / 42)).toFixed(3);
     for (const [actor, el] of this.labels) {
+      if (el._badge) {
+        const off = actor.badgeOffset ?? [0, 0];
+        this.stage.toScreen(actor.x + off[0], 0.85, actor.z + off[1], p);
+        el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%) scale(${bs})`;
+        continue;
+      }
       this.stage.toScreen(actor.x, 1.0, actor.z - 0.2, p);
       // 화면 밖으로 잘리지 않게 하고, 말풍선 꼬리는 버스를 계속 가리키게 한다
       const half = el.offsetWidth / 2 + 6;
