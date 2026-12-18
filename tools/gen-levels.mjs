@@ -7,8 +7,8 @@
 // 주차장 배치는 두 가지:
 //   - 격자 지도(LAYOUTS)            : 가로·세로 칸만
 //   - packLot()으로 만든 자유 배치   : 대각선 칸이 섞인 빽빽한 주차장
-import { Game, capOf, validateLevel, setBayRule, setEntryRule, AXIS_DIRS, DIR_VEC, rectsOverlap } from '../src/logic.js';
-import { solve, replay, casualWinRate, trapAnalysis, describePath, mulberry32 } from '../src/solver.js';
+import { Game, capOf, validateLevel, setBayRule, setEntryRule, AXIS_DIRS, DIR_VEC, rectsOverlap, WALL, WORK } from '../src/logic.js';
+import { solve, replay, casualWinRate, trapAnalysis, describePath, mulberry32, newGame } from '../src/solver.js';
 
 if (process.env.RULE) setBayRule(process.env.RULE);
 if (process.env.ENTRY) setEntryRule(process.env.ENTRY);
@@ -143,14 +143,42 @@ function packOnce({ n, diag, long, rx, ry }, seed) {
  *   nColors       색 수
  *   startArrivals 시작하자마자 들어오는 버스 수
  *   slack         풀이가 비워 두는 슬롯 수 (클수록 쉬움)
+ *   nWalls        화단(치울 수 없는 장애물)을 놓을 칸 수
+ *   nWorks        공사 중인 칸 수. workAt = [a, b]: 전체 버스의 a~b 비율만큼 떠났을 때 치워진다
+ * 얼음·물음표·자물쇠는 만든 뒤에 decorate()로 얹는다.
  */
 export function generate(opts, seed) {
-  const { layout, slots, nInit, nConvoy, nColors, startArrivals = 0, extra = 1, slack = 0, holdBias = 0.4, heldServeBias = 0.5 } = opts;
+  const { layout, slots, nInit, nConvoy, nColors, startArrivals = 0, extra = 1, slack = 0, holdBias = 0.4, heldServeBias = 0.5, nWalls = 0, nWorks = 0, workAt = [0.2, 0.55] } = opts;
   const rnd = mulberry32(seed);
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 규칙 검사는 실제 게임 로직을 그대로 빌려 쓴다
   const g = new Game({ ...layout, slots, parked: [], convoy: [], queue: '' });
   const spaces = g.spaces;
+  const fail0 = (why) => { if (opts.onFail) opts.onFail(why); return null; };
+
+  // 0) 장애물. 화단은 어느 칸도 "양쪽이 다 화단에 막힌" 죽은 칸으로 만들지 않게 고른다
+  const blocks = [];
+  const works = [];
+  if (nWalls + nWorks > 0) {
+    const order = spaces.map((sp) => sp.id).sort(() => rnd() - 0.5);
+    for (const id of order) {
+      if (blocks.length >= nWalls) break;
+      g.spaceBus[id] = WALL;
+      const dead = spaces.some((sp) => g.spaceBus[sp.id] < 0 && AXIS_DIRS[sp.angle].every((d) => g.facesWall(sp, d)));
+      if (dead) { g.spaceBus[id] = -1; continue; }
+      blocks.push(id);
+    }
+    if (blocks.length < nWalls) return fail0('walls');
+    const total = nInit + nConvoy;
+    for (const id of order) {
+      if (works.length >= nWorks) break;
+      if (g.spaceBus[id] >= 0) continue;
+      const n = Math.max(1, Math.round(total * (workAt[0] + rnd() * (workAt[1] - workAt[0]))));
+      g.spaceBus[id] = WORK;
+      works.push([id, n]);
+    }
+    if (works.length < nWorks) return fail0('works');
+  }
   const parkOptions = () => {
     const out = [];
     for (const sp of spaces) {
@@ -216,6 +244,8 @@ export function generate(opts, seed) {
     b.state = 'gone';
     order.push(b);
     departures++;
+    g.departures = departures;
+    for (const [id, n] of works) if (n <= departures && g.spaceBus[id] === WORK) g.spaceBus[id] = -1; // 공사가 끝난 칸
     return toArrive > 0 ? arrive() : true;
   };
   for (let i = 0; i < startArrivals && toArrive > 0; i++) if (!arrive()) return fail('arrive');
@@ -272,10 +302,14 @@ export function generate(opts, seed) {
   for (const b of g.buses) if (b.init) idMap.set(b.id, n++);
   for (const b of g.buses) if (!b.init) idMap.set(b.id, n++);
   const keyOf = (id) => (layout.spaces ? id : spaces[id].key);
+  // 공사가 끝나기 전에 판이 끝나 버리면 그 공사는 그냥 화단과 다를 바 없다 → 버린다
+  if (works.some(([, n]) => n >= departures)) return fail('works-late');
   const def = {
     ...layout,
     slots,
     extra,
+    ...(blocks.length ? { blocks: blocks.slice().sort((a, b) => a - b).map(keyOf) } : {}),
+    ...(works.length ? { works: works.slice().sort((a, b) => a[0] - b[0]).map(([id, n]) => [keyOf(id), n]) } : {}),
     parked: g.buses.filter((b) => b.init).map((b) => [keyOf(b.home), b.color, b.dir]),
     convoy: g.buses.filter((b) => !b.init).map((b) => [b.color, b.len, b.dir, b.after]),
     queue,
@@ -283,6 +317,85 @@ export function generate(opts, seed) {
     sol: actions.map((a) => (a.t === 'bus' ? 'b' + idMap.get(a.bus) : 's' + a.space)).join(' '),
   };
   return def;
+}
+
+/**
+ * 이미 풀이가 있는 레벨에 버스 장치(얼음·물음표·자물쇠와 열쇠)를 얹는다. 풀이는 그대로 통하게 고른다.
+ *   nIce      얼음 버스 수. 풀이에서 그 버스를 보낼 때까지 떠난 버스 수 이하로 얼린다
+ *   nMystery  물음표 버스 수. 처음에 앞이 막혀 있는 버스 중에서 고른다
+ *   nLocks    자물쇠·열쇠 짝 수. 풀이에서 열쇠 버스가 자물쇠 버스보다 먼저 나가는 짝만 고른다
+ *   keyArrives 열쇠를 들어오는 버스에 준다 (어디에 세울지가 중요해진다)
+ * → 새 레벨 정의 (조건에 맞는 버스가 모자라면 null)
+ */
+export function decorate(def, opts, seed = 1) {
+  const { nIce = 0, nMystery = 0, nLocks = 0, keyArrives = false, iceMax = 8 } = opts;
+  const rnd = mulberry32(seed * 7919 + 13);
+  const shuffle = (arr) => arr.map((v) => [rnd(), v]).sort((a, b) => a[0] - b[0]).map((p) => p[1]);
+  const path = parseSolution(def.sol);
+  const g = newGame(def);
+  const nParked = def.parked.length;
+  const blockedAtStart = new Set(g.buses.filter((b) => b.state === 'parked' && g.exitInfo(b).blocker >= 0).map((b) => b.id));
+  const sent = new Map(); // 버스 → { at: 몇 번째 수에 보냈나, dep: 그때까지 떠난 버스 수 }
+  path.forEach((m, i) => {
+    if (m.t === 'bus') sent.set(m.id, { at: i, dep: g.departures });
+    g.apply(m);
+  });
+  if (g.status !== 'won') return null;
+  const gim = new Map(); // 버스 → 장치
+  for (let id = 0; id < g.buses.length; id++) {
+    const old = id < nParked ? def.parked[id][3] : def.convoy[id - nParked][4];
+    if (old) gim.set(id, { ...old });
+  }
+  const free = (id) => !gim.has(id);
+  // 자물쇠와 열쇠: 열쇠는 되도록 늦게(그래도 자물쇠 버스보다는 먼저) 나가는 버스에 준다
+  let nextKey = 1 + Math.max(0, ...[...gim.values()].map((v) => v.key || v.lock || 0));
+  for (let n = 0; n < nLocks; n++) {
+    let done = false;
+    for (const L of shuffle([...Array(nParked).keys()].filter((id) => free(id) && sent.get(id).dep >= 1))) {
+      const atL = sent.get(L).at;
+      const keys = [...sent.keys()].filter((id) => id !== L && free(id) && sent.get(id).at < atL && (keyArrives ? id >= nParked : true));
+      if (!keys.length) continue;
+      keys.sort((a, b) => sent.get(b).at - sent.get(a).at);
+      const K = keys[Math.floor(rnd() * Math.max(1, Math.ceil(keys.length / 3)))];
+      gim.set(L, { lock: nextKey });
+      gim.set(K, { key: nextKey });
+      nextKey++;
+      done = true;
+      break;
+    }
+    if (!done) return null;
+  }
+  // 얼음
+  const iceable = shuffle([...Array(nParked).keys()].filter((id) => free(id) && sent.get(id).dep >= 1));
+  if (iceable.length < nIce) return null;
+  for (const id of iceable.slice(0, nIce)) {
+    const dep = Math.min(iceMax, sent.get(id).dep);
+    gim.set(id, { ice: Math.max(1, Math.ceil(dep / 2) + Math.floor(rnd() * (dep - Math.ceil(dep / 2) + 1))) });
+  }
+  // 물음표
+  const hidable = shuffle([...Array(nParked).keys()].filter((id) => free(id) && blockedAtStart.has(id)));
+  if (hidable.length < nMystery) return null;
+  for (const id of hidable.slice(0, nMystery)) gim.set(id, { q: true });
+
+  const out = {
+    ...def,
+    parked: def.parked.map((p, i) => (gim.has(i) ? [p[0], p[1], p[2], gim.get(i)] : [p[0], p[1], p[2]])),
+    convoy: def.convoy.map((c, j) => (gim.has(nParked + j) ? [c[0], c[1], c[2], c[3], gim.get(nParked + j)] : [c[0], c[1], c[2], c[3]])),
+  };
+  if (validateLevel(out).length || !replay(out, path).ok) return null;
+  return out;
+}
+
+/** 레벨에 쓰인 장치를 센다 → { walls, works, ice, mystery, locks } */
+export function countGimmicks(def) {
+  const all = [...def.parked.map((p) => p[3]), ...(def.convoy ?? []).map((c) => c[4])].filter(Boolean);
+  return {
+    walls: (def.blocks ?? []).length,
+    works: (def.works ?? []).length,
+    ice: all.filter((v) => v.ice).length,
+    mystery: all.filter((v) => v.q).length,
+    locks: all.filter((v) => v.lock).length,
+  };
 }
 
 /** 'b3 s12 …' → [{t:'bus',id:3}, {t:'space',id:12}, …] */
@@ -352,8 +465,12 @@ export function formatDef(def) {
   if (def.map) lines.push(`    map: [${def.map.map((r) => `'${r}'`).join(', ')}],`);
   else lines.push(`    spaces: [${def.spaces.map((s) => `[${s.join(',')}]`).join(', ')}],`);
   lines.push(`    slots: ${def.slots}, extra: ${def.extra ?? 0},`);
-  lines.push(`    parked: [${def.parked.map((p) => `[${typeof p[0] === 'number' ? p[0] : `'${p[0]}'`}, '${p[1]}', '${p[2]}']`).join(', ')}],`);
-  lines.push(`    convoy: [${def.convoy.map((p) => `['${p[0]}', ${p[1]}, '${p[2]}', ${p[3]}]`).join(', ')}],`);
+  const key = (k) => (typeof k === 'number' ? k : `'${k}'`);
+  const gim = (v) => (v ? `, { ${Object.entries(v).map(([k, x]) => `${k}: ${x}`).join(', ')} }` : '');
+  if (def.blocks?.length) lines.push(`    blocks: [${def.blocks.map(key).join(', ')}],`);
+  if (def.works?.length) lines.push(`    works: [${def.works.map((w) => `[${key(w[0])}, ${w[1]}]`).join(', ')}],`);
+  lines.push(`    parked: [${def.parked.map((p) => `[${key(p[0])}, '${p[1]}', '${p[2]}'${gim(p[3])}]`).join(', ')}],`);
+  lines.push(`    convoy: [${def.convoy.map((p) => `['${p[0]}', ${p[1]}, '${p[2]}', ${p[3]}${gim(p[4])}]`).join(', ')}],`);
   lines.push(`    queue: '${def.queue}',`);
   if (def.sol) lines.push(`    sol: '${def.sol}',`);
   lines.push('  },');
