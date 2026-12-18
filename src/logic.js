@@ -6,6 +6,7 @@
 //  3. 나간 버스는 승차 슬롯에 서고, 대기줄 맨 앞 손님이 같은 색이면 탄다. 다 차면 떠난다.
 //  4. 버스가 한 대 떠나면 새 버스가 한 대 들어온다(레벨이 정한 순서). 타고 온 손님은 내려서 떠난다.
 //  5. 들어온 버스는 플레이어가 고른 칸에 선다. 자기 줄의 뚫린 쪽 끝으로만 들어갈 수 있다.
+//     세우는 것과 다른 버스를 보내는 것은 순서가 자유다 (하차장이 비어야 다음 버스가 들어온다).
 //  6. 손님을 모두 태우면 클리어. 슬롯이 막히거나 들어온 버스가 설 칸이 없으면 실패.
 //
 // 주차 칸은 격자에 매이지 않는다: 중심 (x, y), 길이, 각도(0·45·90·135도)를 가진 사각형이고,
@@ -23,7 +24,8 @@ export const AXIS_DIRS = { 0: ['R', 'L'], 45: ['UR', 'DL'], 90: ['U', 'D'], 135:
 export const axisOf = (dir) => DIR_DEG[dir] % 180;
 
 export const BOARD_INTERVAL = 0.075; // 손님 한 명이 타는 간격(초)
-export let BAY_RULE = 'hybrid';
+// 도착한 버스 처리: 'free' 세우든 다른 버스를 보내든 자유 / 'hybrid' 설 칸이 있으면 먼저 세워야 함 / 'strict' 바로 세워야 하고 칸이 없으면 실패
+export let BAY_RULE = 'free';
 export function setBayRule(r) { BAY_RULE = r; }
 // 주차 진입 규칙: 'arrow' 화살표 쪽에서 후진으로만 / 'lane' 줄의 어느 쪽 끝에서든 / 'any' 빈 칸이면 어디든
 export let ENTRY_RULE = 'lane';
@@ -187,9 +189,9 @@ export class Game {
     this.dockSeq = 0;
     this.status = 'playing';
     this.failReason = null;
+    this.canRevive = false;
     this.boardTimer = 0;
     this.onEvent = null;
-    // 도착한 버스 처리 규칙: 'free' 언제 세워도 됨 / 'hybrid' 설 칸이 있으면 먼저 세워야 함 / 'strict' 반드시 바로 세워야 하고 칸이 없으면 실패
     this.bayRule = def.bayRule ?? BAY_RULE;
     this.entryRule = def.entryRule ?? ENTRY_RULE;
 
@@ -558,13 +560,13 @@ export class Game {
     }
     if (this.hasTransient() || this.boardingBus()) return;
     const slotFree = this.freeSlot() >= 0;
-    const canUnlock = this.extraSlots > 0;
     const bay = this.bayBus();
     const bayStuck = !!bay && bay.state === 'bay' && this.eligibleSpaces(bay).length === 0;
     const canPark = !!bay && bay.state === 'bay' && !bayStuck;
     if (bayStuck && this.bayRule === 'strict') return this._lose('parking');
-    // 슬롯이 꽉 찼고 아무도 탈 수 없으면, 주차로는 풀리지 않는다
-    if (!slotFree && !canUnlock) return this._lose(bayStuck ? 'parking' : 'slots');
+    // 슬롯이 꽉 찼고 아무도 탈 수 없으면 실패다. 주차로는 풀리지 않는다.
+    // (더 열 수 있는 슬롯이 남아 있으면, 실패 화면에서 슬롯을 열고 이어 갈 수 있다 → revive)
+    if (!slotFree) return this._lose(bayStuck ? 'parking' : 'slots');
     const canExit = this.canAnyExit();
     if (canPark || canExit) return;
     this._lose(bayStuck ? 'parking' : 'slots');
@@ -573,7 +575,21 @@ export class Game {
   _lose(reason) {
     this.status = 'lost';
     this.failReason = reason;
-    this.emit('lose', { reason });
+    // 슬롯이 모자라서 진 것이고 열 수 있는 슬롯이 남아 있을 때만 이어 하기가 가능하다
+    this.canRevive = this.extraSlots > 0 && this.freeSlot() < 0;
+    this.emit('lose', { reason, canRevive: this.canRevive });
+  }
+
+  /** 실패한 판을, 잠긴 슬롯 하나를 열어 이어 간다 */
+  revive() {
+    if (this.status !== 'lost' || !this.canRevive) return false;
+    this.extraSlots--;
+    this.slots.push(-1);
+    this.status = 'playing';
+    this.failReason = null;
+    this.canRevive = false;
+    this.emit('slotUnlocked', { index: this.slots.length - 1, revived: true });
+    return true;
   }
 
   // ───────────── 즉시 진행 (솔버·검증용) ─────────────

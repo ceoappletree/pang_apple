@@ -380,7 +380,7 @@ export class World {
       case 'slotUnlocked':
         this.stage.buildPads(g);
         this.ui.sfx('unlock');
-        this.ui.toast('슬롯이 하나 열렸어요');
+        this.ui.toast(e.revived ? '슬롯을 열었어요. 이어서 하세요!' : '슬롯이 하나 열렸어요');
         this.refreshHud();
         break;
       case 'win':
@@ -392,7 +392,7 @@ export class World {
         const a = bay ? this.actors.get(bay.id) : null;
         if (e.reason === 'parking' && a) { a.shake = 0.9; a.flash = 1; this.ui.sfx('honk'); this.after(0.35, () => this.ui.sfx('honk')); }
         else { this.ui.slotsFull(); this.ui.sfx('fail'); }
-        this.after(1.0, () => this.ui.lose(e.reason));
+        this.after(1.0, () => this.ui.lose(e.reason, e.canRevive));
         break;
       }
       default:
@@ -648,6 +648,11 @@ export class World {
     const ok = g.unlockSlot();
     if (ok) g.checkEnd();
     return ok;
+  }
+
+  /** 실패한 판을 슬롯 하나를 열어 이어 간다 */
+  revive() {
+    return !!this.game && this.game.revive();
   }
 
   // ───────────── 힌트 ─────────────

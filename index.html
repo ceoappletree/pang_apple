@@ -75,9 +75,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
   pointer-events: none;
 }
 #hud-top > button { pointer-events: auto; }
-#title { display: grid; justify-items: center; gap: 6px; min-width: 0; padding-top: 2px; }
+#title {
+  display: grid; justify-items: center; gap: 6px; min-width: 0;
+  padding: 2px 10px 8px; border: 0; background: none; border-radius: 16px;
+  transition: transform .06s;
+}
+#title:active { transform: translateY(2px) scale(.97); }
 #level-no { font-family: var(--font-display); font-size: 34px; line-height: 1; letter-spacing: .5px; }
-#level-name { font-family: var(--font-display); font-size: 15px; line-height: 1; color: #fff; text-shadow: var(--outline-thin); }
+#level-name {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 11px; border-radius: 999px;
+  background: rgba(31, 36, 64, .84); border: 2px solid #fff; box-shadow: 0 2px 0 rgba(31, 36, 64, .35);
+  font-family: var(--font-display); font-size: 14px; line-height: 1; color: #fff;
+}
+#level-name::after { content: ''; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #fff; margin-top: 1px; }
 #status {
   position: absolute; right: max(10px, env(safe-area-inset-right)); top: 43%;
   display: grid; gap: 6px; justify-items: end; transform: translateY(calc(-100% - 14px));
@@ -256,6 +266,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: linear-gradient(#ffffff, #d7dce8); box-shadow: 0 5px 0 var(--ink), inset 0 2px 0 #fff;
 }
 .btn.sub:active { box-shadow: 0 1px 0 var(--ink); }
+.row { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
 .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 8px; }
 .lv { padding: 0; border: 0; background: none; display: grid; gap: 5px; justify-items: center; min-width: 0; }
 .lv b {
@@ -272,7 +283,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   #level-no { font-size: 30px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #toast, .orb, .boost, .btn { transition: none; }
+  #toast, .orb, .boost, .btn, #title { transition: none; }
   #card, .stars .on, .tag-alert { animation: none; }
 }
 </style>
@@ -287,10 +298,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
     <button id="btn-restart" class="orb" aria-label="이 레벨 다시 시작">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M19.8 3.6v4.6h-4.6" fill="none"/></svg>
     </button>
-    <div id="title">
-      <div id="level-no" class="outlined">레벨 1</div>
-      <div id="level-name"></div>
-    </div>
+    <button id="title" aria-label="레벨 고르기">
+      <span id="level-no" class="outlined">레벨 1</span>
+      <span id="level-name"></span>
+    </button>
     <button id="btn-sound" class="orb" aria-label="소리 끄기" aria-pressed="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="currentColor"/><path class="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
     </button>

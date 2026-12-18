@@ -44,6 +44,14 @@ function start(saved) {
       else if (res === 'unknown') ui.toast('이번에는 알려 줄 수를 찾지 못했어요');
       else ui.toast('버스가 멈추면 다시 눌러 주세요');
     },
+    revive: () => {
+      sfx.unlock();
+      if (!world.revive()) return;
+      used.slot = true;
+      state.overlay = null;
+      state.back = null;
+      ui.hideOverlay();
+    },
     addSlot: () => {
       sfx.unlock();
       if (state.overlay) return;
@@ -56,9 +64,23 @@ function start(saved) {
       ui.setSound(state.sound);
       saveStore({ ...loadStore(), sound: state.sound });
     },
-    openLevels: () => { if (state.overlay && state.overlay !== 'levels') return; state.overlay = 'levels'; ui.showLevels(state.level, LEVELS); },
-    closeLevels: () => { state.overlay = null; ui.hideOverlay(); },
-    pickLevel: (i) => load(i),
+    // 레벨 고르기는 어디서든 열 수 있고, 닫으면 열기 전 화면(시작·결과 카드)으로 돌아간다
+    openLevels: () => {
+      sfx.unlock();
+      if (state.overlay !== 'levels') state.back = state.overlay;
+      state.overlay = 'levels';
+      ui.showLevels(state.level, LEVELS);
+    },
+    closeLevels: () => {
+      const back = state.back;
+      state.back = null;
+      state.overlay = back;
+      if (back === 'start') ui.showStart();
+      else if (back === 'win') ui.showWin(state.result);
+      else if (back === 'lose') ui.showLose(state.result.reason, state.result.canRevive);
+      else ui.hideOverlay();
+    },
+    pickLevel: (i) => { sfx.unlock(); state.started = true; load(i); },
   });
 
   const world = new World(canvas, document.getElementById('labels'), {
@@ -70,9 +92,10 @@ function start(saved) {
     win: () => {
       state.overlay = 'win';
       const stars = 3 - (used.hint ? 1 : 0) - (used.slot ? 1 : 0);
-      ui.showWin({ last: state.level >= LEVELS.length - 1, level: state.level, stars });
+      state.result = { last: state.level >= LEVELS.length - 1, level: state.level, stars };
+      ui.showWin(state.result);
     },
-    lose: (reason) => { state.overlay = 'lose'; ui.showLose(reason); },
+    lose: (reason, canRevive) => { state.overlay = 'lose'; state.result = { reason, canRevive }; ui.showLose(reason, canRevive); },
   });
   world.stage.onSeam = (px) => ui.setSeam(px);
 
@@ -87,6 +110,7 @@ function start(saved) {
     state.level = i;
     state.hints = HINTS_PER_LEVEL;
     state.overlay = null;
+    state.back = null;
     used.hint = false; used.slot = false;
     const def = LEVELS[i];
     ui.hideOverlay();

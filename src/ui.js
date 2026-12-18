@@ -47,6 +47,7 @@ export class UI {
     $('btn-hint').addEventListener('click', () => this.h.hint());
     $('btn-slot').addEventListener('click', () => this.h.addSlot());
     $('btn-levels').addEventListener('click', () => this.h.openLevels());
+    $('title').addEventListener('click', () => this.h.openLevels());
     this._toastTimer = 0;
   }
 
@@ -59,6 +60,7 @@ export class UI {
   setLevel(index, name) {
     this.el.levelNo.textContent = `레벨 ${index + 1}`;
     this.el.levelName.textContent = name;
+    $('title').setAttribute('aria-label', `레벨 ${index + 1} ${name}. 눌러서 레벨 고르기`);
   }
 
   setTip(text) {
@@ -132,8 +134,12 @@ export class UI {
           <li><i>3</i><span>먼저 태울 버스는 나가기 쉬운 곳에!</span></li>
         </ul>
         <button class="btn" data-act="start">시작</button>
+        <button class="btn sub" data-act="levels">레벨 고르기</button>
       </div>`,
-    (c) => c.querySelector('[data-act=start]').addEventListener('click', () => this.h.start()));
+    (c) => {
+      c.querySelector('[data-act=start]').addEventListener('click', () => this.h.start());
+      c.querySelector('[data-act=levels]').addEventListener('click', () => this.h.openLevels());
+    });
   }
 
   showWin({ last, level, stars }) {
@@ -144,25 +150,35 @@ export class UI {
         <div class="stars" role="img" aria-label="별 ${stars}개">${star(stars >= 1)}${star(stars >= 2)}${star(stars >= 3)}</div>
         <p class="lead">${last ? '준비된 레벨을 모두 마쳤어요. 터미널이 한결 조용해졌네요.' : stars >= 3 ? '도움 없이 손님을 모두 태워 보냈어요!' : '손님을 모두 태워 보냈어요.'}</p>
         <button class="btn" data-act="next">${last ? '처음부터' : '다음 레벨'}</button>
-        <button class="btn sub" data-act="again">이 레벨 다시</button>
+        <div class="row">
+          <button class="btn sub" data-act="again">다시</button>
+          <button class="btn sub" data-act="levels">레벨 고르기</button>
+        </div>
       </div>`,
     (c) => {
       c.querySelector('[data-act=next]').addEventListener('click', () => this.h.next());
       c.querySelector('[data-act=again]').addEventListener('click', () => this.h.restart());
+      c.querySelector('[data-act=levels]').addEventListener('click', () => this.h.openLevels());
     });
   }
 
-  showLose(reason) {
+  showLose(reason, canRevive) {
     const parking = reason === 'parking';
     this._show(`
-      <h1 class="ribbon red"><small>${parking ? '설 자리가 없어요' : '슬롯이 막혔어요'}</small>${parking ? '주차 실패!' : '출발 실패!'}</h1>
+      <h1 class="ribbon red"><small>${parking ? '설 자리가 없어요' : '슬롯이 가득 찼어요'}</small>${parking ? '주차 실패!' : '출발 실패!'}</h1>
       <div class="card-body">
         <p class="lead">${parking
           ? '들어온 버스가 들어갈 칸이 없습니다. 버스를 세울 때 <b>다음 버스가 들어올 길</b>을 남겨 두세요.'
-          : '태울 손님이 없는 버스로 슬롯이 가득 찼습니다. <b>먼저 태울 버스</b>가 막히지 않게 세워 보세요.'}</p>
-        <button class="btn" data-act="again">다시 하기</button>
+          : '슬롯의 버스들이 태울 손님이 맨 앞에 없습니다. <b>먼저 태울 버스</b>가 막히지 않게 세워 보세요.'}</p>
+        ${canRevive ? '<button class="btn" data-act="revive">슬롯 열고 계속하기</button>' : ''}
+        <button class="btn${canRevive ? ' sub' : ''}" data-act="again">다시 하기</button>
+        <button class="btn sub" data-act="levels">레벨 고르기</button>
       </div>`,
-    (c) => c.querySelector('[data-act=again]').addEventListener('click', () => this.h.restart()));
+    (c) => {
+      c.querySelector('[data-act=revive]')?.addEventListener('click', () => this.h.revive());
+      c.querySelector('[data-act=again]').addEventListener('click', () => this.h.restart());
+      c.querySelector('[data-act=levels]').addEventListener('click', () => this.h.openLevels());
+    });
   }
 
   showLevels(current, levels) {
