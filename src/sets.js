@@ -11,6 +11,9 @@
  *
  * vocals: 판 위 악기가 아니라, 연주 중인 악기 종류가 많아지면 저절로 들어오는 목소리.
  *   [합창(화음), 리드 보컬(주선율을 한 옥타브 아래로)]
+ *
+ * 곡 진행 세트(form: true): chords 가 곡 전체의 마디별 화음이고, phrases.main 이 곡 전체 멜로디다.
+ *   모든 악기가 곡의 같은 자리를 함께 연주한다. open: true 인 세트는 해금 없이 처음부터 고를 수 있다.
  */
 (function () {
   'use strict';
@@ -204,6 +207,62 @@
       { bar: '9..7..9...9..7..', fill: '9.9.9.9.99999999' },
     ],
   };
+
+  const CAROL_RHYTHM = {
+    r0: [ // 썰매방울: 짤랑짤랑, 9 = 길게 흔들기
+      { bar: '9.5.7.5.9.5.7.5.' },
+      { bar: '9.579.579.579.57' },
+      { bar: '9...7...9...7...' },
+      { bar: '9555755595557555', fill: '9555755595559999' },
+    ],
+    r1: [ // 말발굽: 9 = 높은 '따', 5 = 낮은 '각'
+      { bar: '9.5.....9.5.....' },
+      { bar: '9.5.9.5.9.5.9.5.' },
+      { bar: '9..5..9.9..5..9.' },
+      { bar: '9.5.....9.5.....', fill: '9.5.9.5.9.5.9.95' },
+    ],
+    r2: [ // 핸드벨: 9 = 으뜸음, 7 = 5음, 5 = 3음 (지금 화음에서 고른다)
+      { bar: '....9.......7...' },
+      { bar: '9...5...7...5...' },
+      { bar: '..5.9...5.7.9...' },
+      { bar: '....9.......7...', fill: '9.5.7.9.5.7.9...' },
+    ],
+    r3: [ // 장난감 북: 행진하듯
+      { bar: '....9..3....9..3', fill: '....9..3....7899' },
+      { bar: '....9.......9.5.', fill: '9.9.9.9.99999999' },
+      { bar: '..3.9..3..3.9..3', fill: '....9.5.6.7.8.99' },
+      { bar: '....9..2..2.9..3', fill: '9..9..9.9.9.9999' },
+    ],
+    r4: [ // 교회 종: 9 = 큰 종(으뜸음), 그 아래 = 작은 종(5음)
+      { first: '9...............', bar: '........5.......' },
+      { first: '9.......5.......', bar: '5.......5.......' },
+      { first: '9...5...5...5...', bar: '5...5...5...5...' },
+      { first: '9...............', bar: '....5.......5...', fill: '5...5...9.......' },
+    ],
+    r5: [ // 팀파니: 9 = 으뜸음, 7 = 5음
+      { bar: '9.......7.......', fill: '9.......9...7777' },
+      { bar: '9.....7.9.......' },
+      { bar: '9...7...9...7...' },
+      { bar: '9.......7.......', fill: '9.....7.9.7.9999' },
+    ],
+  };
+
+  // 징글벨(제임스 로드 피어폰트, 1857, 저작권 만료) 다장조. 후렴 16마디 + 1절 16마디.
+  const C = [36, [0, 4, 7]], F = [41, [5, 9, 0]], Dm = [38, [2, 5, 9]], D7 = [38, [2, 6, 9, 0]], G7 = [43, [7, 11, 2, 5]];
+  const JINGLE_CHORDS = [
+    C, C, C, C, F, C, D7, G7, C, C, C, C, F, C, G7, C,       // 후렴: Jingle bells, jingle bells…
+    C, C, C, F, Dm, G7, G7, C, C, C, C, F, Dm, G7, G7, C,    // 1절: Dashing through the snow…
+  ];
+  const JINGLE_BELLS = [
+    'E5:4 E5:4 E5:8', 'E5:4 E5:4 E5:8', 'E5:4 G5:4 C5:6 D5:2', 'E5:16',
+    'F5:4 F5:4 F5:6 F5:2', 'F5:4 E5:4 E5:4 E5:2 E5:2', 'E5:4 D5:4 D5:4 E5:4', 'D5:8 G5:8',
+    'E5:4 E5:4 E5:8', 'E5:4 E5:4 E5:8', 'E5:4 G5:4 C5:6 D5:2', 'E5:16',
+    'F5:4 F5:4 F5:6 F5:2', 'F5:4 E5:4 E5:4 E5:2 E5:2', 'G5:4 G5:4 F5:4 D5:4', 'C5:12 r:4',
+    'G4:4 E5:4 D5:4 C5:4', 'G4:12 G4:2 G4:2', 'G4:4 E5:4 D5:4 C5:4', 'A4:16',
+    'A4:4 F5:4 E5:4 D5:4', 'B4:16', 'G5:4 G5:4 F5:4 D5:4', 'E5:16',
+    'G4:4 E5:4 D5:4 C5:4', 'G4:16', 'G4:4 E5:4 D5:4 C5:4', 'A4:12 A4:4',
+    'A4:4 F5:4 E5:4 D5:4', 'G5:4 G5:4 G5:4 G5:4', 'A5:4 G5:4 F5:4 D5:4', 'C5:12 r:4',
+  ];
 
   /* ---------- 세트 ---------- */
 
@@ -417,6 +476,40 @@
             'D5:1 E5:1 F#5:2 G5:2 A5:2 B5:2 C6:2 D6:4', 'C6:4 B5:2 A5:2 G5:4 E5:4', 'B5:4 G5:2 D5:2 E5:4 G5:4', 'A5:2 G5:2 F#5:2 E5:2 D5:8'],
         ],
       },
+    },
+    {
+      id: 'carol',
+      open: true,                 // 해금 없이 처음부터 고를 수 있는 겨울 특별 세트
+      badge: '겨울 특별',
+      snow: true,
+      vocals: [
+        { name: '성가대', voice: 'chorus', part: { gen: 'pad', center: 64 }, vol: 0.33, rev: 0.55 },
+        { name: '보컬', voice: 'vocal', part: { main: true }, vol: 0.4, rev: 0.45 },
+      ],
+      name: '크리스마스 캐롤',
+      blurb: '썰매방울부터 파이프오르간까지, 다 함께 징글벨',
+      bpm: 150,
+      form: true,                 // 곡 진행: 모든 악기가 징글벨 32마디의 같은 자리를 함께 연주한다
+      mainTop: 84,                // 주선율 변주는 한 옥타브 아래로
+      chords: JINGLE_CHORDS,
+      light: '255,200,140',
+      dj: 'reindeer',
+      rhythm: CAROL_RHYTHM,
+      bassStyle: 'polka',
+      instruments: [
+        { name: '썰매방울', color: '#d63a44', ink: '#ffd66b', icon: 'sleighbells', voice: 'sleighBells', part: { rhythm: 'r0' }, vol: 0.4, rev: 0.25 },
+        { name: '말발굽', color: '#8a5a36', ink: '#e9edf2', icon: 'horseshoe', voice: 'hoof', part: { rhythm: 'r1' }, vol: 0.38, rev: 0.15 },
+        { name: '핸드벨', color: '#3fb6a8', ink: '#fff6d0', icon: 'handbell', voice: 'handbell', part: { rhythm: 'r2' }, vol: 0.25, rev: 0.45 },
+        { name: '장난감 북', color: '#f3efe6', ink: '#c62f3a', icon: 'toydrum', voice: 'toyDrum', part: { rhythm: 'r3' }, vol: 0.45, rev: 0.2 },
+        { name: '교회 종', color: '#2c3e70', ink: '#ffd36b', icon: 'churchbell', voice: 'churchBell', part: { rhythm: 'r4' }, vol: 0.3, rev: 0.5 },
+        { name: '팀파니', color: '#a5532e', ink: '#ffe9cf', icon: 'timpani', voice: 'timpani', part: { rhythm: 'r5' }, vol: 0.6, rev: 0.3 },
+        { name: '오르골', color: '#7b4fa3', ink: '#ffe6a8', icon: 'musicbox', voice: 'musicBox', part: { main: true, shift: 12 }, vol: 0.25, rev: 0.4 },
+        { name: '하프', color: '#c95c82', ink: '#fff3d6', icon: 'harp', voice: 'harp', part: { gen: 'arp', center: 64 }, vol: 0.2, rev: 0.45 },
+        { name: '튜바', color: '#d4a12f', ink: '#3d2600', icon: 'tuba', voice: 'tuba', part: { gen: 'bass' }, vol: 0.5, rev: 0.15 },
+        { name: '호른', color: '#1f6b4a', ink: '#ffd36b', icon: 'horn', voice: 'horn', part: { gen: 'line', center: 64 }, vol: 0.2, rev: 0.4 },
+        { name: '파이프 오르간', color: '#5a1a22', ink: '#ffd98a', icon: 'organ', voice: 'organ', part: { main: true, comp: 'hold' }, vol: 0.25, rev: 0.5 },
+      ],
+      phrases: { main: [JINGLE_BELLS] },
     },
   ];
 

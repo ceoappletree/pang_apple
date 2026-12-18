@@ -1,5 +1,5 @@
 /* 합주팡 — 음악 엔진
- * 모든 소리는 Web Audio API로 합성한다(샘플 파일 없음).
+ * 타악기와 일부 소리는 Web Audio API로 합성하고, 선율 악기는 녹음 샘플(sampler.js)이 준비되면 그것으로 연주한다.
  *
  * 지휘 규칙
  * - 4마디가 한 소절 묶음이다(오케스트라 120 BPM에서 8초).
@@ -10,6 +10,8 @@
  * - 낮은 단계 리듬(1~4단계)은 계속 연주하고, 5단계부터는 3~5번 연주한 뒤 1~3번 쉬기를 무작위로 반복한다.
  * - 같은 악기가 k개 있으면 한 소절 묶음마다 차례로 변주 A, B, C, D… 를 이어서 연주한다.
  *   그래서 2개면 2배, 3개면 3배 길이의 리듬이나 멜로디가 된다(피아노 같은 주선율은 묶음 2개가 한 변주).
+ * - 곡 진행 세트(form: true, 크리스마스 캐롤)는 화음이 4마디 반복이 아니라 곡 전체를 따라간다.
+ *   선율 악기는 언제 들어왔든 곡의 지금 자리를 함께 연주하고, 같은 악기가 여럿이면 곡을 차례로 이어받는다.
  */
 (function () {
   'use strict';
@@ -585,6 +587,80 @@
       // 공명현이 은은하게 따라 울린다
       tone(out, t + 0.02, { f: midi(o.note + 12), v: 0.06, a: 0.05, d: 1.2 });
     },
+
+    // 크리스마스 캐롤. 리듬 악기도 { root, pcs } 로 지금 화음을 받아서 종과 팀파니는 화음에 맞는 음을 친다.
+    sleighBells(out, t, o) {
+      // 작은 방울 여러 개가 조금씩 어긋나게 부딪힌다. 센 박은 길게 흔든다.
+      const long = o.v > 0.85;
+      const n = long ? 10 : 6;
+      for (let i = 0; i < n; i++) {
+        const f = 2400 + Math.random() * 4600;
+        tone(out, t + Math.random() * (long ? 0.06 : 0.02), { f, v: o.v * 0.11, a: 0.001, d: 0.05 + Math.random() * 0.08 });
+      }
+      noise(out, t, { type: 'highpass', f: 6500, q: 0.8, v: o.v * 0.3, d: long ? 0.16 : 0.05 });
+    },
+    hoof(out, t, o) {
+      // 말발굽(코코넛 껍데기 두 쪽): 높은 '따'와 낮은 '각'
+      const hi = o.v > 0.6;
+      tone(out, t, { f: hi ? 1180 : 840, f2: hi ? 990 : 700, slide: 0.03, v: o.v * 0.75, d: 0.06 });
+      noise(out, t, { type: 'bandpass', f: hi ? 2400 : 1700, q: 3, v: o.v * 0.35, d: 0.025 });
+    },
+    handbell(out, t, o) {
+      // 9 = 으뜸음, 6~8 = 5음, 그 아래 = 3음
+      const f = midi(near(o.pcs[o.v > 0.85 ? 0 : o.v > 0.6 ? 2 : 1], 79));
+      bell(out, t, [[f, 0.55, 1], [f * 3, 0.16, 0.45], [f * 2, 0.06, 0.6], [f * 4.07, 0.05, 0.25]], 0.5 + o.v * 0.4, 1.6);
+    },
+    toyDrum(out, t, o) {
+      noise(out, t, { type: 'bandpass', f: 2800, q: 0.9, v: o.v * 0.85, d: 0.12 });
+      tone(out, t, { type: 'triangle', f: 330, f2: 250, v: o.v * 0.5, d: 0.07 });
+    },
+    churchBell(out, t, o) {
+      if (o.v > 0.85) {
+        // 큰 종(으뜸음): 한 옥타브 아래 허밍음, 종 특유의 단3도, 5도, 옥타브 배음
+        const f = midi(near(o.pcs[0], 60));
+        bell(out, t, [[f * 0.5, 0.3, 1.3], [f, 0.45, 1], [f * 1.19, 0.22, 0.75], [f * 1.5, 0.15, 0.6], [f * 2, 0.28, 0.5], [f * 2.52, 0.08, 0.35], [f * 3, 0.07, 0.3]], 0.9, 3.2);
+      } else {
+        // 작은 종(5음)
+        const f = midi(near(o.pcs[2], 76));
+        bell(out, t, [[f, 0.4, 1], [f * 2, 0.1, 0.5], [f * 2.76, 0.06, 0.4]], o.v, 1.3);
+      }
+    },
+    timpani(out, t, o) {
+      // 9 = 으뜸음, 그 아래 = 5음
+      const f = midi(near(o.v > 0.85 ? o.pcs[0] : o.pcs[2], 43));
+      tone(out, t, { f: f * 1.03, f2: f, slide: 0.06, v: o.v * 0.9, a: 0.003, d: 1.1 });
+      tone(out, t, { f: f * 1.5, v: o.v * 0.25, a: 0.003, d: 0.6 });
+      tone(out, t, { f: f * 2, v: o.v * 0.12, a: 0.003, d: 0.4 });
+      noise(out, t, { type: 'lowpass', f: 600, v: o.v * 0.3, d: 0.05 });
+    },
+    musicBox(out, t, o) {
+      // 오르골: 쇠 빗살을 퉁기는 맑은 소리
+      const f = midi(o.note);
+      bell(out, t, [[f, 0.55, 1], [f * 2, 0.12, 0.5], [f * 3.9, 0.07, 0.3], [f * 5.4, 0.04, 0.2]], 0.8, Math.max(0.7, o.len + 0.5));
+    },
+    harp(out, t, o) {
+      synthPluck(out, t, { note: o.note, v: 0.7, d: Math.max(0.8, o.len + 0.6), open: 6, close: 1.5, sweep: 0.5, q: 1,
+        layers: [['triangle', 1, 0, 0.7], ['sine', 2, 0, 0.2]] });
+    },
+    tuba(out, t, o) {
+      sustained(out, t, Math.max(0.15, o.len), {
+        note: o.note, v: 0.9, a: 0.03, r: 0.08, vib: 0.002, vibRate: 4.5, filter: 4, q: 1.2,
+        layers: [{ type: 'sawtooth', v: 0.6 }, { type: 'sine', v: 0.6 }],
+      });
+    },
+    horn(out, t, o) {
+      sustained(out, t, o.len, {
+        note: o.note, v: 0.85, a: Math.min(0.12, o.len * 0.3), r: 0.15, vib: 0.003, vibRate: 5, filter: 3, q: 1.5,
+        layers: [{ type: 'sawtooth', v: 0.5 }, { type: 'triangle', v: 0.6 }],
+      });
+    },
+    organ(out, t, o) {
+      // 파이프오르간: 옥타브 위아래 배음을 겹친 지속음
+      sustained(out, t, o.len, {
+        note: o.note, v: 0.7, a: 0.03, r: 0.12, vib: 0.0005, vibRate: 6, sustain: 1,
+        layers: [{ type: 'sine', v: 0.6 }, { type: 'sine', mul: 2, v: 0.35 }, { type: 'sine', mul: 4, v: 0.12 }, { type: 'sine', mul: 0.5, v: 0.3 }],
+      });
+    },
   };
 
   // 녹음 샘플이 없을 때 보컬이 대신 쓰는 합성 목소리
@@ -616,19 +692,28 @@
     chorus: { inst: 'choir_aahs', a: 0.18, r: 0.3, gain: 0.9 },
     vocal: { inst: 'voice_oohs', a: 0.05, r: 0.15, vib: 14, gain: 2.7 },
     synthChorus: { inst: 'synth_choir', a: 0.15, r: 0.3, gain: 0.8 },
+    // 크리스마스 캐롤. pitch 가 있는 리듬 악기는 지금 화음에 맞는 음으로 녹음을 울린다(len = 울림 길이).
+    musicBox: { inst: 'music_box', min: 0.9, r: 0.7, gain: 3.2 },
+    harp: { inst: 'orchestral_harp', min: 0.8, r: 0.6, gain: 0.8 },
+    tuba: { inst: 'tuba', a: 0.02, r: 0.1, gain: 1.6 },
+    horn: { inst: 'french_horn', a: 0.08, r: 0.2, vib: 5, gain: 3 },
+    organ: { inst: 'church_organ', a: 0.03, r: 0.2, gain: 2 },
+    timpani: { inst: 'timpani', len: 0.9, r: 0.6, gain: 1.5, pitch: (o) => near(o.v > 0.85 ? o.pcs[0] : o.pcs[2], 43) },
+    churchBell: { inst: 'tubular_bells', len: 2.4, r: 1.2, gain: 1.2, pitch: (o) => (o.v > 0.85 ? near(o.pcs[0], 60) : near(o.pcs[2], 76)) },
   };
 
   function sound(name, out, t, o) {
     const sp = SAMPLED[name];
-    if (sp && o.note !== undefined && window.Sampler && Sampler.has(sp.inst)) {
-      const note = o.note + (sp.shift || 0);
+    if (sp && (o.note !== undefined || sp.pitch) && window.Sampler && Sampler.has(sp.inst)) {
+      const note = (o.note !== undefined ? o.note : sp.pitch(o)) + (sp.shift || 0);
+      const len = o.len !== undefined ? o.len : sp.len || 0.3;
       const opt = { v: o.v || 0.8, a: sp.a, r: sp.r, vib: sp.vib, vibRate: sp.vibRate, min: sp.min, gain: sp.gain };
-      if (sp.tremolo && o.len > STEP * 1.5) {
+      if (sp.tremolo && len > STEP * 1.5) {
         // 비파: 긴 음은 빠르게 떨며 뜯는다
-        const n = Math.max(2, Math.round(o.len / 0.06));
+        const n = Math.max(2, Math.round(len / 0.06));
         for (let i = 0; i < n; i++) Sampler.play(ctx, out, t + i * 0.06, sp.inst, note, 0.05, Object.assign({}, opt, { v: opt.v * (i ? 0.6 : 1) }));
-      } else Sampler.play(ctx, out, t, sp.inst, note, o.len, opt);
-      if (sp.membrane) noise(out, t, { type: 'bandpass', f: midi(note) * 3, q: 10, v: 0.06, a: 0.04, d: Math.max(0.1, o.len * 0.7) });
+      } else Sampler.play(ctx, out, t, sp.inst, note, len, opt);
+      if (sp.membrane) noise(out, t, { type: 'bandpass', f: midi(note) * 3, q: 10, v: 0.06, a: 0.04, d: Math.max(0.1, len * 0.7) });
       if (sp.sympathetic) tone(out, t + 0.02, { f: midi(note + 12), v: 0.04, a: 0.05, d: 1.2 });
       return;
     }
@@ -688,7 +773,7 @@
   function prepare(set) {
     if (set._phr) return;
     set._phr = {};
-    for (const k in set.phrases) set._phr[k] = phraseSet(set.phrases[k], k === 'main' ? 96 : 88);
+    for (const k in set.phrases) set._phr[k] = phraseSet(set.phrases[k], k === 'main' ? set.mainTop || 96 : 88);
   }
 
   // 화음의 pc 를 center 가까이에 놓는다
@@ -723,6 +808,13 @@
       [[0, 'R', 3], [3, 'R', 3], [6, 'R', 2], [8, '5', 3], [11, 'O', 3], [14, 'R', 2]],
       [[0, 'R', 1], [2, 'R', 1], [3, 'O', 1], [6, 'R', 1], [8, 'R', 1], [10, '5', 1], [11, 'O', 1], [14, 'R', 2]],
     ],
+    // 튜바의 쿵-짝: 으뜸음과 5음을 번갈아 분다
+    polka: [
+      [[0, 'R', 6], [8, '5', 6]],
+      [[0, 'R', 3], [4, '5', 3], [8, 'R', 3], [12, '5', 3]],
+      [[0, 'R', 6], [8, '5', 3], [12, 'A', 3]],
+      [[0, 'R', 3], [4, '3', 3], [8, '5', 3], [12, 'A', 3]],
+    ],
   };
   // 탄푸라 드론: 빠(낮은 5도) - 사 - 사 - 낮은 사 를 반복해서 뜯는다
   const DRONE = [
@@ -753,10 +845,11 @@
     const out = buses[tier];
     const rel = n - a.fromStep;
     const phraseLen = part.main ? 128 : 64;
-    const ph = Math.floor(rel / phraseLen);
+    // 곡 진행 세트는 변주 차례도 들어온 때가 아니라 곡의 마디에 맞춰 돈다
+    const ph = Math.floor((song.form ? n : rel) / phraseLen);
     if (ph !== a.phrase) {
       const k = Math.max(1, counts[tier] || 1);
-      if (ph === 0) {
+      if (a.phrase < 0) {
         a.slot = 0;
         a.mode = 'play';
         a.left = rand(PLAY_TIMES);
@@ -779,9 +872,10 @@
     const v = a.slot % 4;
     const inPhrase = rel % phraseLen;
     const bar = Math.floor(inPhrase / 16), s = inPhrase % 16;
-    const ci = Math.floor(n / 16) % 4;
+    const bars = song.chords.length;        // 화음 진행 길이: 보통 4마디, 곡 진행 세트는 곡 전체
+    const ci = Math.floor(n / 16) % bars;
     const [root, pcs] = song.chords[ci];
-    const nextRoot = song.chords[(ci + 1) % 4][0];
+    const nextRoot = song.chords[(ci + 1) % bars][0];
     const L = (steps) => steps * STEP * 0.95;
 
     if (part.rhythm) {
@@ -789,19 +883,28 @@
       const str = bar === 0 && pv.first ? pv.first : bar === 3 && pv.fill ? pv.fill : pv.bar;
       const c = str[s];
       if (c === '.') return false;
-      voice(out, t, { v: (c.charCodeAt(0) - 48) / 9, s, fill: bar === 3 && !!pv.fill });
+      voice(out, t, { v: (c.charCodeAt(0) - 48) / 9, s, fill: bar === 3 && !!pv.fill, root, pcs });
       return true;
     }
 
     if (part.phrases || part.main) {
       let hit = false;
-      if (part.comp && (s === 0 || s === 6 || s === 10)) {
+      if (part.comp === 'hold') {
+        // 오르간: 마디 첫 박에 페달 저음, 2분음표마다 화음을 길게 누른다
+        if (s === 0 || s === 8) {
+          if (s === 0) voice(out, t, { note: root, len: L(16), v: 0.45 });
+          for (const pc of pcs) voice(out, t, { note: near(pc, 60), len: L(8), v: 0.2 });
+          hit = true;
+        }
+      } else if (part.comp && (s === 0 || s === 6 || s === 10)) {
         const vel = s === 0 ? 0.32 : 0.2;
         if (s === 0) voice(out, t, { note: root, len: STEP * 6, v: 0.5 });
         for (const pc of pcs) voice(out, t, { note: near(pc, 60), len: STEP * 3, v: vel });
         hit = true;
       }
-      const m = song._phr[part.main ? 'main' : part.phrases][v][bar][s];
+      // 곡 진행 세트는 곡의 지금 마디를, 다른 세트는 변주 안의 마디를 연주한다
+      const list = song._phr[part.main ? 'main' : part.phrases];
+      const m = list[v % list.length][song.form ? ci : bar][s];
       if (m) { voice(out, t, { note: m[0] + (part.shift || 0), len: L(m[1]), v: 0.6 }); hit = true; }
       return hit;
     }

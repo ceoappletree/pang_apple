@@ -37,6 +37,8 @@
     set(k, v) { try { localStorage.setItem('hapjupang.' + k, JSON.stringify(v)); } catch (e) { /* 저장 불가 */ } },
   };
   let unlocked = Math.max(0, Math.min(SETS.length - 1, store.get('unlocked', 0) | 0));
+  // 해금된 세트이거나, 처음부터 열려 있는 특별 세트(open)인가
+  const isOpen = (i) => i <= unlocked || !!SETS[i].open;
   const bests = store.get('bests', {}) || {};
   const cleared = store.get('cleared', {}) || {};   // 가장 큰 악기를 만든 세트
   let saved = store.get('save', null);              // 진행 중이던 판
@@ -55,7 +57,7 @@
 
   function restoreGame(sv) {
     const i = SETS.findIndex((x) => x.id === sv.set);
-    if (i < 0 || i > unlocked) return false;
+    if (i < 0 || !isOpen(i)) return false;
     useSet(i);
     newGame();
     score = sv.score | 0;
@@ -220,7 +222,7 @@
     if (tier < SET_RULES.UNLOCK_TIER || setIdx + 1 >= SETS.length || unlocked > setIdx) return;
     unlocked = setIdx + 1;
     store.set('unlocked', unlocked);
-    setTimeout(() => toast(`새 세트 해금: ${SETS[unlocked].name}`), 1400);
+    if (!SETS[unlocked].open) setTimeout(() => toast(`새 세트 해금: ${SETS[unlocked].name}`), 1400);
     buildSetPicker();
   }
 
@@ -304,6 +306,7 @@
     glow.addColorStop(1, `rgba(${SET.light},0)`);
     c.fillStyle = glow;
     c.fillRect(0, 0, W, H);
+    if (SET.snow) drawSnow(now);
 
     // 경계선
     const danger = dangerMs > 400;
@@ -386,6 +389,24 @@
     c.globalAlpha = 1;
   }
 
+  // 눈송이: 시간으로 위치를 계산해서 따로 상태를 들고 있지 않는다
+  const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const FLAKES = Array.from({ length: 48 }, () => ({
+    x: Math.random() * W, y: Math.random() * H, s: 0.7 + Math.random() * 1.8,
+    v: 12 + Math.random() * 22, w: 0.4 + Math.random() * 0.8, p: Math.random() * 6.28,
+  }));
+  function drawSnow(now) {
+    const t = calm ? 0 : now / 1000;
+    c.fillStyle = '#ffffff';
+    for (const f of FLAKES) {
+      const y = ((f.y + t * f.v) % (H + 10)) - 5;
+      const x = f.x + Math.sin(t * f.w + f.p) * 12;
+      c.globalAlpha = 0.18 + f.s * 0.14;
+      c.beginPath(); c.arc(x, y, f.s, 0, Math.PI * 2); c.fill();
+    }
+    c.globalAlpha = 1;
+  }
+
   function easeBack(t) {
     const k = 1.7;
     return 1 + (k + 1) * Math.pow(t - 1, 3) + k * Math.pow(t - 1, 2);
@@ -441,14 +462,14 @@
     SETS.forEach((s, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'set' + (i === pickIdx ? ' picked' : '');
+      btn.className = 'set' + (i === pickIdx ? ' picked' : '') + (s.open ? ' special' : '');
       btn.id = 'set-' + s.id;
-      const locked = i > unlocked;
+      const locked = !isOpen(i);
       btn.disabled = locked;
       btn.setAttribute('aria-pressed', String(i === pickIdx));
       const num = document.createElement('span');
       num.className = 'set-no';
-      num.textContent = i + 1 + '세트' + (locked ? ' · 잠김' : cleared[s.id] ? ' · 클리어' : '');
+      num.textContent = (s.badge || i + 1 + '세트') + (locked ? ' · 잠김' : cleared[s.id] ? ' · 클리어' : '');
       if (cleared[s.id]) btn.classList.add('cleared');
       const nm = document.createElement('span');
       nm.className = 'set-name';
@@ -699,9 +720,12 @@
   window.addEventListener('resize', resize);
 
   pickIdx = unlocked;
+  // 아직 안 해 본 특별 세트가 있으면 그것부터 보여 준다
+  const fresh = SETS.findIndex((x) => x.open && !bests[x.id]);
+  if (fresh >= 0) pickIdx = fresh;
   if (saved) {
     const si = SETS.findIndex((x) => x.id === saved.set);
-    if (si >= 0 && si <= unlocked) pickIdx = si; else saved = null;
+    if (si >= 0 && isOpen(si)) pickIdx = si; else saved = null;
   }
   useSet(pickIdx);
   readAccent();

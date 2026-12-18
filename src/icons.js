@@ -656,6 +656,214 @@
       c.restore();
     },
 
+    // ----- 크리스마스 캐롤 -----
+    // 썰매방울: 가죽끈에 매달린 방울 셋
+    sleighbells(c, r, ink, base) {
+      c.strokeStyle = shade(base, -0.45); c.lineWidth = r * 0.12; c.lineCap = 'round';
+      c.beginPath(); c.arc(0, -r * 0.55, r * 0.62, Math.PI * 0.2, Math.PI * 0.8); c.stroke();
+      for (const [x, y] of [[-0.36, 0.14], [0.36, 0.14], [0, 0.27]]) {
+        const bx = x * r, by = y * r;
+        c.fillStyle = ink;
+        c.beginPath(); c.arc(bx, by, r * 0.21, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = shade(base, -0.5); c.lineWidth = r * 0.035;
+        c.beginPath(); c.moveTo(bx - r * 0.11, by + r * 0.07); c.lineTo(bx + r * 0.11, by + r * 0.07); c.stroke();
+        c.fillStyle = shade(base, -0.5);
+        c.beginPath(); c.arc(bx, by + r * 0.07, r * 0.04, 0, Math.PI * 2); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.65)';
+        c.beginPath(); c.arc(bx - r * 0.07, by - r * 0.08, r * 0.05, 0, Math.PI * 2); c.fill();
+      }
+    },
+    // 말발굽: 못 자리가 있는 편자
+    horseshoe(c, r, ink, base) {
+      c.strokeStyle = ink; c.lineWidth = r * 0.22; c.lineCap = 'butt';
+      c.beginPath(); c.arc(0, r * 0.02, r * 0.38, -Math.PI * 0.2, Math.PI * 1.2); c.stroke();
+      c.fillStyle = ink;
+      for (const d of [-1, 1]) {
+        const a = d < 0 ? Math.PI * 1.2 : -Math.PI * 0.2;
+        c.beginPath(); c.arc(Math.cos(a) * r * 0.38, r * 0.02 + Math.sin(a) * r * 0.38, r * 0.13, 0, Math.PI * 2); c.fill();
+      }
+      c.fillStyle = shade(base, -0.4);
+      for (let i = 0; i < 6; i++) {
+        const a = -Math.PI * 0.05 + i * (Math.PI * 1.1 / 5);
+        c.beginPath(); c.arc(Math.cos(a) * r * 0.38, r * 0.02 + Math.sin(a) * r * 0.38, r * 0.035, 0, Math.PI * 2); c.fill();
+      }
+    },
+    // 핸드벨: 손잡이 달린 종을 기울여 흔든다
+    handbell(c, r, ink, base) {
+      c.save(); c.rotate(-0.4);
+      c.fillStyle = shade(base, -0.5);
+      c.beginPath(); c.roundRect(-r * 0.07, -r * 0.7, r * 0.14, r * 0.42, r * 0.05); c.fill();
+      c.beginPath(); c.arc(0, -r * 0.72, r * 0.09, 0, Math.PI * 2); c.fill();
+      c.fillStyle = ink;
+      c.beginPath();
+      c.moveTo(-r * 0.12, -r * 0.3);
+      c.quadraticCurveTo(-r * 0.3, -r * 0.24, -r * 0.3, r * 0.1);
+      c.quadraticCurveTo(-r * 0.32, r * 0.3, -r * 0.44, r * 0.36);
+      c.lineTo(r * 0.44, r * 0.36);
+      c.quadraticCurveTo(r * 0.32, r * 0.3, r * 0.3, r * 0.1);
+      c.quadraticCurveTo(r * 0.3, -r * 0.24, r * 0.12, -r * 0.3);
+      c.closePath(); c.fill();
+      c.beginPath(); c.arc(0, r * 0.45, r * 0.08, 0, Math.PI * 2); c.fill();
+      c.restore();
+      c.strokeStyle = ink; c.lineWidth = r * 0.05; c.lineCap = 'round';
+      for (const k of [0, 1]) { c.beginPath(); c.arc(r * 0.1, -r * 0.02, r * (0.52 + k * 0.13), -0.5, 0.2); c.stroke(); }
+    },
+    // 장난감 북: 지그재그 줄을 두른 몸통과 북채 두 개
+    toydrum(c, r, ink, base) {
+      const top = -r * 0.1, bot = r * 0.4, rx = r * 0.5, ry = r * 0.15;
+      c.fillStyle = ink;
+      c.fillRect(-rx, top, rx * 2, bot - top);
+      ellipse(c, 0, bot, rx, ry); c.fill();
+      c.strokeStyle = '#ffd36b'; c.lineWidth = r * 0.05;
+      c.beginPath();
+      for (let i = 0; i <= 8; i++) c.lineTo(-rx + (i / 8) * rx * 2, i % 2 ? bot - r * 0.03 : top + r * 0.06);
+      c.stroke();
+      c.fillStyle = shade(base, -0.1);
+      ellipse(c, 0, top, rx, ry); c.fill();
+      c.strokeStyle = '#ffd36b'; c.lineWidth = r * 0.05;
+      ellipse(c, 0, top, rx, ry); c.stroke();
+      c.strokeStyle = '#8a5a36'; c.lineWidth = r * 0.06; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(-r * 0.5, -r * 0.62); c.lineTo(r * 0.06, -r * 0.18); c.stroke();
+      c.beginPath(); c.moveTo(r * 0.5, -r * 0.62); c.lineTo(-r * 0.06, -r * 0.18); c.stroke();
+      c.fillStyle = '#8a5a36';
+      for (const d of [-1, 1]) { c.beginPath(); c.arc(d * r * 0.5, -r * 0.62, r * 0.07, 0, Math.PI * 2); c.fill(); }
+    },
+    // 교회 종: 큰 종과 호랑가시나무 장식
+    churchbell(c, r, ink) {
+      c.fillStyle = ink;
+      c.beginPath();
+      c.moveTo(0, -r * 0.46);
+      c.bezierCurveTo(r * 0.3, -r * 0.46, r * 0.3, -r * 0.14, r * 0.33, r * 0.12);
+      c.quadraticCurveTo(r * 0.37, r * 0.3, r * 0.52, r * 0.38);
+      c.lineTo(-r * 0.52, r * 0.38);
+      c.quadraticCurveTo(-r * 0.37, r * 0.3, -r * 0.33, r * 0.12);
+      c.bezierCurveTo(-r * 0.3, -r * 0.14, -r * 0.3, -r * 0.46, 0, -r * 0.46);
+      c.closePath(); c.fill();
+      c.beginPath(); c.arc(0, r * 0.47, r * 0.1, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = shade(ink, -0.35); c.lineWidth = r * 0.035;
+      c.beginPath(); c.moveTo(-r * 0.4, r * 0.26); c.lineTo(r * 0.4, r * 0.26); c.stroke();
+      c.fillStyle = '#34a865';
+      for (const d of [-1, 1]) { ellipse(c, d * r * 0.17, -r * 0.5, r * 0.17, r * 0.075, d * -0.4); c.fill(); }
+      c.fillStyle = '#e23b45';
+      for (const [x, y] of [[-0.05, -0.55], [0.06, -0.57], [0, -0.47]]) { c.beginPath(); c.arc(x * r, y * r, r * 0.06, 0, Math.PI * 2); c.fill(); }
+    },
+    // 팀파니: 구리 솥 모양 북과 말렛
+    timpani(c, r, ink, base) {
+      const y0 = -r * 0.1, rx = r * 0.52;
+      c.fillStyle = shade(base, -0.4);
+      c.beginPath(); c.moveTo(-rx, y0);
+      c.bezierCurveTo(-rx, r * 0.32, -r * 0.25, r * 0.42, 0, r * 0.42);
+      c.bezierCurveTo(r * 0.25, r * 0.42, rx, r * 0.32, rx, y0);
+      c.closePath(); c.fill();
+      c.strokeStyle = ink; c.lineWidth = r * 0.05; c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-r * 0.3, r * 0.36); c.lineTo(-r * 0.44, r * 0.64);
+      c.moveTo(r * 0.3, r * 0.36); c.lineTo(r * 0.44, r * 0.64);
+      c.moveTo(0, r * 0.42); c.lineTo(0, r * 0.66);
+      c.stroke();
+      c.fillStyle = ink; ellipse(c, 0, y0, rx, r * 0.14); c.fill();
+      c.strokeStyle = shade(base, -0.55); c.lineWidth = r * 0.03; ellipse(c, 0, y0, rx, r * 0.14); c.stroke();
+      c.strokeStyle = '#4a3020'; c.lineWidth = r * 0.05;
+      c.beginPath(); c.moveTo(r * 0.14, -r * 0.3); c.lineTo(r * 0.56, -r * 0.64); c.stroke();
+      c.fillStyle = ink; c.beginPath(); c.arc(r * 0.12, -r * 0.27, r * 0.1, 0, Math.PI * 2); c.fill();
+    },
+    // 오르골: 뚜껑이 열린 상자, 태엽 손잡이, 흘러나오는 음표
+    musicbox(c, r, ink, base) {
+      c.fillStyle = ink;
+      c.beginPath(); c.roundRect(-r * 0.5, -r * 0.02, r * 0.84, r * 0.44, r * 0.06); c.fill();
+      c.save(); c.translate(-r * 0.5, -r * 0.02); c.rotate(-0.6);
+      c.beginPath(); c.roundRect(0, -r * 0.1, r * 0.84, r * 0.1, r * 0.04); c.fill();
+      c.restore();
+      c.fillStyle = shade(base, -0.4);
+      c.beginPath(); c.roundRect(-r * 0.4, r * 0.06, r * 0.64, r * 0.12, r * 0.05); c.fill();
+      c.fillStyle = ink;
+      for (let i = 0; i < 6; i++) c.fillRect(-r * 0.34 + i * r * 0.1, r * 0.09, r * 0.035, r * 0.035);
+      c.strokeStyle = ink; c.lineWidth = r * 0.06; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(r * 0.34, r * 0.2); c.lineTo(r * 0.52, r * 0.2); c.lineTo(r * 0.52, r * 0.4); c.stroke();
+      c.beginPath(); c.arc(r * 0.18, -r * 0.4, r * 0.08, 0, Math.PI * 2); c.fill();
+      c.fillRect(r * 0.22, -r * 0.72, r * 0.04, r * 0.32);
+      c.beginPath(); c.moveTo(r * 0.26, -r * 0.72); c.quadraticCurveTo(r * 0.42, -r * 0.62, r * 0.38, -r * 0.48); c.quadraticCurveTo(r * 0.36, -r * 0.58, r * 0.26, -r * 0.6); c.fill();
+    },
+    // 하프: 기둥, 비스듬한 울림통, 휘어진 목 사이의 줄
+    harp(c, r, ink) {
+      const B = [-0.28, 0.56], T = [-0.44, -0.52], S = [0.44, -0.36], K = [0, -0.7];
+      c.strokeStyle = ink; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.lineWidth = r * 0.022;
+      for (let i = 1; i <= 6; i++) {
+        const x = -0.32 + i * 0.1;
+        const u = (x - T[0]) / (S[0] - T[0]);
+        const yt = (1 - u) * (1 - u) * T[1] + 2 * u * (1 - u) * K[1] + u * u * S[1];
+        const yb = B[1] + (x - B[0]) * (S[1] - B[1]) / (S[0] - B[0]);
+        c.beginPath(); c.moveTo(x * r, yt * r + r * 0.03); c.lineTo(x * r, yb * r - r * 0.04); c.stroke();
+      }
+      c.lineWidth = r * 0.09;
+      c.beginPath(); c.moveTo(T[0] * r, T[1] * r); c.lineTo(B[0] * r, B[1] * r); c.stroke();
+      c.lineWidth = r * 0.14;
+      c.beginPath(); c.moveTo(B[0] * r, B[1] * r); c.lineTo(S[0] * r, S[1] * r); c.stroke();
+      c.lineWidth = r * 0.08;
+      c.beginPath(); c.moveTo(T[0] * r, T[1] * r); c.quadraticCurveTo(K[0] * r, K[1] * r, S[0] * r, S[1] * r); c.stroke();
+    },
+    // 튜바: 위로 벌어진 큰 나팔과 둥글게 감긴 관
+    tuba(c, r, ink, base) {
+      c.strokeStyle = ink; c.fillStyle = ink; c.lineCap = 'round';
+      c.lineWidth = r * 0.12;
+      ellipse(c, -r * 0.04, r * 0.24, r * 0.32, r * 0.28); c.stroke();
+      c.beginPath();
+      c.moveTo(r * 0.02, -r * 0.02);
+      c.lineTo(-r * 0.06, -r * 0.46);
+      c.quadraticCurveTo(-r * 0.1, -r * 0.6, -r * 0.3, -r * 0.64);
+      c.lineTo(r * 0.44, -r * 0.64);
+      c.quadraticCurveTo(r * 0.26, -r * 0.6, r * 0.22, -r * 0.46);
+      c.lineTo(r * 0.24, -r * 0.02);
+      c.closePath(); c.fill();
+      c.fillStyle = shade(base, -0.5);
+      ellipse(c, r * 0.07, -r * 0.64, r * 0.36, r * 0.06); c.fill();
+      c.fillStyle = ink;
+      for (let i = 0; i < 3; i++) c.fillRect(-r * 0.38 + i * r * 0.11, -r * 0.1, r * 0.07, r * 0.2);
+      c.lineWidth = r * 0.05;
+      c.beginPath(); c.moveTo(-r * 0.34, r * 0.04); c.lineTo(-r * 0.58, -r * 0.16); c.stroke();
+    },
+    // 호른: 동그랗게 감긴 관과 아래로 벌어진 나팔
+    horn(c, r, ink, base) {
+      c.strokeStyle = ink; c.fillStyle = ink; c.lineCap = 'round';
+      c.lineWidth = r * 0.09;
+      c.beginPath(); c.arc(-r * 0.1, -r * 0.08, r * 0.36, 0, Math.PI * 2); c.stroke();
+      c.lineWidth = r * 0.05;
+      c.beginPath(); c.arc(-r * 0.1, -r * 0.08, r * 0.21, 0, Math.PI * 2); c.stroke();
+      c.beginPath();
+      c.moveTo(r * 0.14, r * 0.16);
+      c.quadraticCurveTo(r * 0.3, r * 0.26, r * 0.3, r * 0.42);
+      c.lineTo(r * 0.66, r * 0.42);
+      c.quadraticCurveTo(r * 0.48, r * 0.3, r * 0.24, r * 0.06);
+      c.closePath(); c.fill();
+      c.fillStyle = shade(base, -0.5);
+      ellipse(c, r * 0.48, r * 0.42, r * 0.18, r * 0.05); c.fill();
+      c.fillStyle = ink;
+      for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(-r * 0.22 + i * r * 0.12, -r * 0.08, r * 0.055, 0, Math.PI * 2); c.fill(); }
+      c.lineWidth = r * 0.045;
+      c.beginPath(); c.moveTo(-r * 0.4, -r * 0.3); c.lineTo(-r * 0.62, -r * 0.52); c.stroke();
+    },
+    // 파이프 오르간: 가운데가 가장 높은 파이프들과 건반
+    organ(c, r, ink, base) {
+      const hs = [0.34, 0.46, 0.58, 0.7, 0.58, 0.46, 0.34];
+      c.fillStyle = ink;
+      hs.forEach((h, i) => {
+        const x = (i - 3) * r * 0.13;
+        c.beginPath(); c.roundRect(x - r * 0.05, r * 0.12 - h * r, r * 0.1, h * r, r * 0.03); c.fill();
+      });
+      c.fillStyle = shade(base, -0.35);
+      hs.forEach((h, i) => {
+        const x = (i - 3) * r * 0.13;
+        c.beginPath(); c.moveTo(x - r * 0.03, r * 0.04); c.lineTo(x, -r * 0.02); c.lineTo(x + r * 0.03, r * 0.04); c.closePath(); c.fill();
+      });
+      c.fillStyle = ink;
+      c.beginPath(); c.roundRect(-r * 0.54, r * 0.12, r * 1.08, r * 0.36, r * 0.06); c.fill();
+      c.fillStyle = '#fffaf0';
+      c.fillRect(-r * 0.42, r * 0.2, r * 0.84, r * 0.13);
+      c.fillStyle = '#2a1f1a';
+      for (let i = 0; i < 6; i++) c.fillRect(-r * 0.37 + i * r * 0.135, r * 0.2, r * 0.06, r * 0.075);
+    },
+
     // 고양이 얼굴: 공 자체가 얼굴, 옵션으로 표정과 소품이 바뀐다
     cat(c, r, ink, base, o) {
       o = o || {};

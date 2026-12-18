@@ -4,7 +4,8 @@
 원본: https://github.com/gleitz/midi-js-soundfonts (FluidR3_GM)
 각 악기에서 4반음(장3도) 간격으로 음을 골라 담고, 그 사이 음은 재생 속도를 바꿔 만든다.
 
-사용법: python3 tools/build_samples.py
+사용법: python3 tools/build_samples.py            (모든 악기)
+       python3 tools/build_samples.py tuba harp  (이름을 준 악기만)
 """
 import json
 import os
@@ -33,6 +34,14 @@ RANGES = {
     'choir_aahs': (48, 88),
     'voice_oohs': (48, 88),
     'synth_choir': (48, 88),
+    # 크리스마스 캐롤
+    'music_box': (64, 96),
+    'orchestral_harp': (52, 88),
+    'tuba': (28, 60),
+    'french_horn': (52, 80),
+    'church_organ': (32, 84),
+    'timpani': (36, 52),
+    'tubular_bells': (52, 84),
 }
 STEP = 4
 NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
@@ -45,7 +54,13 @@ def note_name(n):
 def main():
     os.makedirs(OUT, exist_ok=True)
     total = 0
+    only = sys.argv[1:]
+    unknown = [x for x in only if x not in RANGES]
+    if unknown:
+        sys.exit('모르는 악기: ' + ', '.join(unknown))
     for inst, (lo, hi) in RANGES.items():
+        if only and inst not in only:
+            continue
         url = BASE + inst + '-mp3.js'
         print('받는 중', url, file=sys.stderr)
         src = urllib.request.urlopen(url, timeout=120).read().decode('ascii')

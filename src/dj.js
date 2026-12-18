@@ -11,6 +11,7 @@
     cat: { fur: '#f0a050', face: '#ffe2bf', ear: 'pointy', inner: '#ffb3c7' },
     panda: { fur: '#f7f7f2', face: '#ffffff', ear: 'round', inner: '#1d1d22', earColor: '#1d1d22', patches: true },
     elephant: { fur: '#9aa3b5', face: '#b4bccb', ear: 'big', inner: '#e9b8c4', trunk: true },
+    reindeer: { fur: '#8b5a3c', face: '#e9d2b0', ear: 'deer', inner: '#e3a98c', antler: '#e2c99a', scarf: true },
   };
 
   function ellipse(c, x, y, rx, ry, rot) {
@@ -36,6 +37,22 @@
         c.beginPath(); c.moveTo(d * 19, -24); c.lineTo(d * 20, -6); c.lineTo(d * 6, -17); c.closePath(); c.fill();
         c.fillStyle = a.inner;
         c.beginPath(); c.moveTo(d * 17, -20); c.lineTo(d * 17.5, -9); c.lineTo(d * 9, -16); c.closePath(); c.fill();
+      }
+    } else if (a.ear === 'deer') {
+      // 순록 뿔(가지 셋)과 옆으로 누운 귀
+      c.strokeStyle = a.antler; c.lineCap = 'round'; c.lineWidth = 3;
+      for (const d of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(d * 8, -14);
+        c.quadraticCurveTo(d * 13, -30, d * 25, -36);
+        c.moveTo(d * 11, -24); c.lineTo(d * 5, -33);
+        c.moveTo(d * 16, -31); c.lineTo(d * 14, -40);
+        c.moveTo(d * 21, -34); c.lineTo(d * 28, -30);
+        c.stroke();
+      }
+      for (const d of [-1, 1]) {
+        c.fillStyle = a.fur; ellipse(c, d * 21, -8, 8, 4.2, d * -0.5); c.fill();
+        c.fillStyle = a.inner; ellipse(c, d * 21, -8, 5, 2.2, d * -0.5); c.fill();
       }
     } else if (a.ear === 'big') {
       for (const d of [-1, 1]) {
@@ -112,6 +129,16 @@
     const by = h - 18;
     c.fillStyle = a.fur;
     c.beginPath(); c.roundRect(cx - 20, by - 26 + nod * 0.4, 40, 30, 12); c.fill();
+    if (a.scarf) {
+      // 빨간 목도리와 초록 줄무늬
+      const sy = by - 24 + nod * 0.4;
+      c.fillStyle = '#d63a44';
+      c.beginPath(); c.roundRect(cx - 17, sy, 34, 7, 3); c.fill();
+      c.beginPath(); c.roundRect(cx + 6, sy + 4, 7, 14, 2); c.fill();
+      c.fillStyle = '#2f9a5f';
+      for (const x of [-10, -2, 6]) c.fillRect(cx + x, sy, 3, 7);
+      c.fillRect(cx + 6, sy + 12, 7, 2.5);
+    }
 
     // 팔: 왼손은 판을 긁고, 오른손은 첫 박에 번쩍
     c.strokeStyle = a.fur; c.lineCap = 'round'; c.lineWidth = 8;
