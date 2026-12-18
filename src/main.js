@@ -97,13 +97,15 @@ function start(saved) {
     },
     lose: (reason, canRevive) => { state.overlay = 'lose'; state.result = { reason, canRevive }; ui.showLose(reason, canRevive); },
   });
-  world.stage.onSeam = (px) => ui.setSeam(px);
 
   function hudInsets() {
     const app = document.getElementById('app').getBoundingClientRect();
     const tip = document.getElementById('tip');
     const edge = tip.hidden ? document.getElementById('hud-bottom').getBoundingClientRect().top : tip.getBoundingClientRect().top;
-    world.hudBottom = Math.max(60, app.bottom - edge + 8);
+    world.hud = {
+      top: document.getElementById('hud-top').getBoundingClientRect().bottom - app.top + 4,
+      bottom: Math.max(60, app.bottom - edge + 8),
+    };
   }
 
   function load(i) {

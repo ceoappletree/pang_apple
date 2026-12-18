@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { Game, DIR_VEC } from '../logic.js';
 import { solve } from '../solver.js';
 import { PALETTE, G, busLength, DIR_ANGLE } from './config.js';
-import { fillet, Path, ease } from './paths.js';
+import { fillet, sCurve, Path, ease, trapezoid } from './paths.js';
+import { turnPenalty } from './route.js';
 import { makeBus, flatRoundedRect, flatRoundedOutline, flatArrow, flatCross } from './models.js';
 import { Crowd } from './crowd.js';
 import { Stage, disposeGroup } from './stage.js';
@@ -13,7 +14,7 @@ const RED = new THREE.Color(0xff2a2a);
 const REDUCED = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 class BusActor {
-  constructor(world, bus, panel) {
+  constructor(world, bus) {
     this.world = world;
     this.bus = bus;
     this.obj = makeBus(bus.color, bus.len);
@@ -28,15 +29,7 @@ class BusActor {
     this.flash = 0;    // 빨갛게 번쩍 (1 → 0)
     this.hop = 0;      // 제자리 점프 (1 → 0)
     this.gone = false;
-    this.panel = null;
-    this.setPanel(panel);
-  }
-
-  /** 'top' 터미널 화면 / 'bot' 주차장 화면 */
-  setPanel(panel) {
-    if (this.panel === panel) return;
-    this.panel = panel;
-    this.world.stage[panel].actors.add(this.obj);
+    world.stage.actors.add(this.obj);
   }
 
   place(x, z, angle) { this.x = x; this.z = z; this.angle = angle; this.sync(); }
@@ -63,6 +56,7 @@ class BusActor {
         st.path.at(s, _s);
         this.x = _s.x; this.z = _s.z;
         this.angle = Math.atan2(-_s.tz, _s.tx) + (st.reverse ? Math.PI : 0);
+        if (st.onMove) st.onMove(t);
       } else if (st.tween) st.tween(t);
       if (t >= 1) { this.steps.shift(); this.stepT = 0; continue; }
       break;
@@ -111,15 +105,15 @@ export class World {
     this.ui = ui;
     this.labelLayer = labelLayer;
     this.fxGroup = new THREE.Group();
-    this.stage.bot.scene.add(this.fxGroup);
-    this.crowd = new Crowd(this.stage.top.scene);
+    this.stage.scene.add(this.fxGroup);
+    this.crowd = new Crowd(this.stage.scene);
     this.actors = new Map();
     this.tweens = [];
     this.timers = [];
     this.labels = new Map();
     this.time = 0;
     this.game = null;
-    this.hudBottom = 100;
+    this.hud = { top: 70, bottom: 100 };
     this.idle = 0;
     this.hintMove = null;
     this.autoHint = false;
@@ -143,7 +137,7 @@ export class World {
     this.hintRing = null;
     this.hintMove = null;
     this.bayStuck = false;
-    if (this.confetti) { this.stage.bot.scene.remove(this.confetti.mesh); this.confetti = null; }
+    if (this.confetti) { this.stage.scene.remove(this.confetti.mesh); this.confetti = null; }
   }
 
   loadLevel(def, opts = {}) {
@@ -157,7 +151,7 @@ export class World {
 
     // 대기줄
     const rows = Math.ceil(game.queue.length / G.lanes);
-    this.qPath = Stage.queuePath(rows);
+    this.qPath = Stage.queuePath(rows, L.T);
     this.stage.buildQueueTrack(this.qPath, rows);
     this.qShift = 0;
     this.qPeople = game.queue.map((color, i) => {
@@ -170,12 +164,12 @@ export class World {
     this.buildHighlights();
     for (const b of game.buses) {
       if (b.state !== 'parked') continue;
-      const a = new BusActor(this, b, 'bot');
+      const a = new BusActor(this, b);
       const [cx, cz] = L.spaceCenter(game.spaces[b.space]);
       a.place(cx, cz, DIR_ANGLE[b.dir]);
       this.actors.set(b.id, a);
     }
-    this.stage.fit(this.hudBottom);
+    this.stage.fit(this.hud);
     this.idle = 0;
     this.syncConvoy(true);
     game.start();
@@ -183,7 +177,7 @@ export class World {
   }
 
   resize() {
-    this.stage.fit(this.hudBottom);
+    this.stage.fit(this.hud);
   }
 
   // ───────────── 좌표 ─────────────
@@ -197,12 +191,47 @@ export class World {
     return { x: _s.x - _s.tz * off, z: _s.z + _s.tx * off, rot: Math.atan2(-_s.tx, -_s.tz) };
   }
 
-  dockZ(actor) { return G.dockFrontZ + actor.len / 2; }
-  bayZ(actor) { return G.bayFrontZ - actor.len / 2; }
+  // 터미널(슬롯·하차장·들어오는 길)의 z는 config의 G 값에 L.T를 더한 것이다
+  dockZ(actor) { return G.dockFrontZ + this.L.T + actor.len / 2; }
+  bayZ(actor) { return G.bayFrontZ + this.L.T - actor.len / 2; }
   /** 들어오는 길에서 k번째(1부터)로 기다리는 자리 */
-  waitZ(k, len) { return G.platformZ - 0.5 - (k - 1) * 3.3 - len / 2; }
-  /** 위 화면 아래로 완전히 빠져나간 자리 */
-  belowZ(actor) { return G.seamZ + actor.len / 2 + 1.5; }
+  waitZ(k, len) { return G.platformZ + this.L.T - 0.5 - (k - 1) * 3.3 - len / 2; }
+
+  /** 주차 칸 → 슬롯: 화살표 방향으로 곧장 나와 둘레 길에 오르고, 길을 따라 위쪽 슬롯으로 들어간다 */
+  pathToSlot(a, slot) {
+    const L = this.L, ring = L.ring;
+    const [dx, dz] = DIR_VEC[a.bus.dir];
+    const sx = L.padX(slot), dock = this.dockZ(a);
+    const q = ring.hit(a.x, a.z, dx, dz);
+    // 곧장 위로 나왔는데 슬롯이 거의 정면이면, 직각으로 두 번 꺾지 않고 S자로 비켜 들어간다
+    if (q.side === 'T' && Math.abs(dx) < 1e-6 && Math.abs(q.x - sx) < 1.2) {
+      const z0 = ring.zt + 0.8, z1 = ring.zt - 0.8;
+      return new Path([[a.x, a.z], [a.x, z0], ...sCurve([a.x, z0], [sx, z1]), [sx, dock]]);
+    }
+    const r = ring.best(q.s, ring.sOf(sx, ring.zt, 'T'), (h) => turnPenalty(dx, dz, h[0], h[1]));
+    return new Path(fillet([[a.x, a.z], [q.x, q.z], ...r.pts, [sx, dock]], 0.62));
+  }
+
+  /**
+   * 하차장 → 주차 칸: 길을 따라 그 칸의 줄 입구까지 간 뒤 줄을 따라 들어간다.
+   * via 'front'면 화살표 쪽 입구를 살짝 지나쳐 섰다가 후진으로 들어간다. → [{ path, reverse }]
+   */
+  parkLegs(a, space, via) {
+    const L = this.L, ring = L.ring;
+    const [cx, cz] = L.spaceCenter(space);
+    const [dx, dz] = DIR_VEC[a.bus.dir];
+    const reverse = via === 'front';
+    const q = ring.hit(cx, cz, reverse ? dx : -dx, reverse ? dz : -dz); // 줄 입구
+    const r = ring.best(ring.sOf(G.bayX, ring.zt, 'T'), q.s, null, (h) => turnPenalty(h[0], h[1], dx, dz));
+    const head = [[a.x, a.z], [G.bayX, ring.zt], ...r.pts];
+    if (!reverse) return [{ path: new Path(fillet([...head, [cx, cz]], 0.62)), reverse: false }];
+    const R0 = 0.86;
+    const pass = [q.x + r.arrive[0] * R0, q.z + r.arrive[1] * R0];
+    return [
+      { path: new Path(fillet([...head, pass], 0.62)), reverse: false },
+      { path: new Path(fillet([pass, [q.x, q.z], [cx, cz]], R0)), reverse: true },
+    ];
+  }
 
   /** 들어올 버스들을 길 위에 줄 세운다 (앞의 3대까지 보인다) */
   syncConvoy(instant = false) {
@@ -212,12 +241,13 @@ export class World {
       let a = this.actors.get(b.id);
       const z = this.waitZ(i + 1, busLength(b.len));
       if (!a) {
-        a = new BusActor(this, b, 'top');
+        a = new BusActor(this, b);
         this.actors.set(b.id, a);
         if (instant) a.place(x, z, DIR_ANGLE.D);
         else {
-          a.place(x, -40, DIR_ANGLE.D);
-          a.run([{ path: new Path([[x, -40], [x, z]]), dur: 1.1, ease: ease.outCubic }]);
+          const far = this.L.T - 40;
+          a.place(x, far, DIR_ANGLE.D);
+          a.run([{ path: new Path([[x, far], [x, z]]), dur: 1.1, ease: ease.outCubic }]);
         }
       } else if (Math.abs(a.z - z) > 0.05) {
         a.run([{ path: new Path([[x, a.z], [x, z]]), dur: 0.55, ease: ease.inOut }]);
@@ -232,19 +262,13 @@ export class World {
     const L = this.L;
     switch (e.type) {
       case 'exit': {
-        // 주차장 화면 밖으로 달려 나간 뒤, 터미널 화면 아래에서 올라와 슬롯에 선다
+        // 화살표 방향으로 주차장을 빠져나와, 둘레 길을 따라 위쪽 슬롯까지 이어서 달린다
         const a = this.actors.get(e.id);
-        const [dx, dz] = DIR_VEC[a.bus.dir];
-        const off = this.stage.offDistance(a.x, a.z, dx, dz, a.len);
-        const out = new Path([[a.x, a.z], [a.x + dx * off, a.z + dz * off]]);
-        const sx = L.padX(e.slot);
-        const up = new Path([[sx, this.belowZ(a)], [sx, this.dockZ(a)]]);
+        const path = this.pathToSlot(a, e.slot);
         a.pop = 1;
         this.ui.sfx('go');
         a.run([
-          { path: out, dur: Math.min(0.5, Math.max(0.2, off / 20)), ease: ease.in },
-          { call: () => { a.setPanel('top'); a.place(sx, this.belowZ(a), DIR_ANGLE.U); } },
-          { path: up, dur: 0.36, ease: ease.outCubic },
+          { path, dur: Math.min(2.4, Math.max(0.45, path.length / 15)), ease: trapezoid(0.14, 0.2) },
           { call: () => { a.pop = 1; this.ui.sfx('dock'); g.busDocked(e.id); this.setLabel(a, `0/${a.bus.cap}`, 'seat'); } },
         ]);
         this.clearHint();
@@ -257,7 +281,7 @@ export class World {
         const p = this.qPeople[e.passenger];
         this.qPeople[e.passenger] = null;
         const doorX = a.x + (Math.random() - 0.5) * 0.3;
-        const doorZ = G.dockFrontZ - 0.34;
+        const doorZ = G.dockFrontZ + L.T - 0.34;
         const seatIdx = e.seated;
         const onIn = () => {
           a.visualSeated++;
@@ -285,9 +309,9 @@ export class World {
         const b = g.buses[e.id];
         let a = this.actors.get(b.id);
         if (!a) {
-          a = new BusActor(this, b, 'top');
+          a = new BusActor(this, b);
           this.actors.set(b.id, a);
-          a.place(G.bayX, -40, DIR_ANGLE.D);
+          a.place(G.bayX, L.T - 40, DIR_ANGLE.D);
         }
         this.removeLabel(a);
         const path = new Path([[G.bayX, a.z], [G.bayX, this.bayZ(a)]]);
@@ -303,34 +327,30 @@ export class World {
         this.refreshBay(true);
         break;
       case 'park': {
-        // 터미널 화면 아래로 빠져나간 뒤, 주차장 화면 가장자리에서 자기 줄을 따라 들어온다
+        // 하차장에서 길을 따라 그 칸의 줄 입구까지 간 뒤, 줄을 따라 들어간다
         const a = this.actors.get(e.id);
-        const [cx, cz] = L.spaceCenter(g.spaces[e.space]);
-        const [dx, dz] = DIR_VEC[a.bus.dir];
-        const reverse = e.via === 'front'; // 화살표 쪽에서 후진으로 / 아니면 뒤쪽에서 전진으로
-        const sgn = reverse ? 1 : -1;
-        const leave = new Path([[a.x, a.z], [a.x, this.belowZ(a)]]);
-        const off = this.stage.offDistance(cx, cz, dx * sgn, dz * sgn, a.len);
-        const sx = cx + dx * sgn * off, sz = cz + dz * sgn * off;
-        const enter = new Path([[sx, sz], [cx, cz]]);
+        const legs = this.parkLegs(a, g.spaces[e.space], e.via);
+        let cleared = false;
+        const clearBay = () => { if (!cleared) { cleared = true; g.bayCleared(e.id); } };
+        const steps = [];
+        for (const leg of legs) {
+          if (leg.reverse) {
+            steps.push({ wait: 0.12 });
+            steps.push({ call: () => this.ui.sfx('reverse') });
+            steps.push({ path: leg.path, reverse: true, dur: Math.max(0.55, leg.path.length / 6), ease: ease.inOut });
+          } else {
+            const len = leg.path.length;
+            steps.push({
+              path: leg.path, dur: Math.min(3, Math.max(0.5, len / 13)), ease: trapezoid(0.12, 0.22),
+              onMove: (t) => { if (t * len > 2.4) clearBay(); }, // 하차장을 벗어나면 다음 버스가 들어올 수 있다
+            });
+          }
+        }
+        steps.push({ call: () => { clearBay(); a.pop = 1; this.ui.sfx('park'); g.parked(e.id); } });
         a.pop = 1;
         this.ui.sfx('go');
         this.removeLabel(a);
-        a.run([
-          { path: leave, dur: 0.34, ease: ease.in },
-          { call: () => {
-            g.bayCleared(e.id);
-            a.setPanel('bot');
-            a.place(sx, sz, DIR_ANGLE[a.bus.dir]);
-            if (reverse) this.ui.sfx('reverse');
-          } },
-          {
-            path: enter, reverse,
-            dur: reverse ? Math.max(0.6, off / 7.5) : Math.max(0.42, off / 13),
-            ease: reverse ? ease.inOut : ease.outCubic,
-          },
-          { call: () => { a.pop = 1; this.ui.sfx('park'); g.parked(e.id); } },
-        ]);
+        a.run(steps);
         this.clearHint();
         this.refreshBay();
         break;
@@ -413,8 +433,8 @@ export class World {
         p.scale = 0.2;
         this.tween(0.13, (t) => { p.scale = 0.2 + 0.8 * ease.outBack(t); p.x = a.x + 0.2 + (side - a.x - 0.2) * t; }, () => {
           const tx = laneX + (Math.random() - 0.5) * 0.3;
-          this.crowd.walk(p, tx, G.platformZ - 0.7 - Math.random() * 1.2, 4.2, () => {
-            this.crowd.walk(p, tx, -26 - Math.random() * 3, 4.6, () => this.crowd.remove(p));
+          this.crowd.walk(p, tx, G.platformZ + this.L.T - 0.7 - Math.random() * 1.2, 4.2, () => {
+            this.crowd.walk(p, tx, this.L.T - 26 - Math.random() * 3, 4.6, () => this.crowd.remove(p));
           });
         });
         if (k % 2 === 0) this.ui.sfx('pop', k / n);
@@ -432,8 +452,9 @@ export class World {
     this.ui.sfx('full');
     a.hop = 1;
     g.departStarted(id);
-    const back = new Path(fillet([[sx, dz], [sx, G.roadZ], [sx - 1.45, G.roadZ]], 0.98));
-    const out = new Path([[sx - 1.45, G.roadZ], [14, G.roadZ]]);
+    const road = this.L.ring.zt;
+    const back = new Path(fillet([[sx, dz], [sx, road], [sx - 1.45, road]], 0.98));
+    const out = new Path([[sx - 1.45, road], [this.stage.rightEdgeX() + 3.5, road]]);
     a.run([
       { wait: 0.26 },
       { call: () => this.removeLabel(a) },
@@ -471,20 +492,20 @@ export class World {
       const grp = new THREE.Group();
       grp.position.set(cx, 0, cz);
       const fill = new THREE.Mesh(flatRoundedRect(sp.len - 0.1, 0.9, 0.15), basic(0xffffff, 0.5));
-      fill.position.y = 0.016;
+      fill.position.y = 0.03;
       fill.rotation.y = turn;
       const rim = new THREE.Mesh(flatRoundedOutline(sp.len - 0.04, 0.96, 0.18, 0.075), basic(0xffffff, 0.95));
-      rim.position.y = 0.02;
+      rim.position.y = 0.034;
       rim.rotation.y = turn;
       const al = sp.len === 2 ? 0.95 : 1.55;
       const arrowEdge = new THREE.Mesh(flatArrow(al, 0.44, 0.04), basic(0x1f2440, 0.55));
-      arrowEdge.position.y = 0.022;
+      arrowEdge.position.y = 0.037;
       const arrow = new THREE.Mesh(flatArrow(al, 0.44), basic(0xffffff, 1));
-      arrow.position.y = 0.025;
+      arrow.position.y = 0.04;
       const bar = new THREE.Mesh(flatRoundedRect(0.17, 0.66, 0.07), basic(0xe0202a, 1));
-      bar.position.y = 0.028;
+      bar.position.y = 0.043;
       const cross = new THREE.Mesh(flatCross(0.5, 0.12), basic(0xe0202a, 0.85));
-      cross.position.y = 0.02;
+      cross.position.y = 0.036;
       // 같은 자리에 겹쳐 그리므로 순서를 못박아 둔다 (흰 화살표가 테두리 위에 오도록)
       [fill, rim, cross, arrowEdge, arrow, bar].forEach((m, i) => { m.renderOrder = 2 + i; });
       grp.add(fill, rim, arrowEdge, arrow, bar, cross);
@@ -532,7 +553,7 @@ export class World {
         const [dx, dz] = DIR_VEC[waiting.dir];
         const half = h.al / 2 + 0.12;
         h.bar.visible = true;
-        h.bar.position.set(dx * half, 0.028, dz * half);
+        h.bar.position.set(dx * half, 0.043, dz * half);
         h.bar.rotation.y = ang;
       }
     }
@@ -592,39 +613,38 @@ export class World {
     const hit = this.stage.pick(clientX, clientY);
     const L = this.L;
     this.idle = 0;
-    if (hit.panel === 'bot') {
-      // 점이 들어 있는 칸을 찾는다 (칸은 임의 각도의 사각형). 겹치면 가운데에 더 가까운 쪽
-      const pickSpace = (pt, pad, want) => {
-        if (!pt) return -1;
-        const [px, py] = L.toLot(pt[0], pt[1]);
-        let best = -1, bestD = Infinity;
-        for (const sp of g.spaces) {
-          if (!want(sp)) continue;
-          const dx = px - sp.x, dy = py - sp.y;
-          const along = Math.abs(dx * sp.ux + dy * sp.uy), side = Math.abs(-dx * sp.uy + dy * sp.ux);
-          if (along > sp.len / 2 + pad || side > 0.5 + pad) continue;
-          const d = Math.max(along / (sp.len / 2), side / 0.5);
-          if (d < bestD) { bestD = d; best = sp.id; }
-        }
-        return best;
-      };
-      const parkedAt = (sp) => { const id = g.spaceBus[sp.id]; return id >= 0 && g.buses[id].state === 'parked'; };
-      // 버스 (지붕 높이에서 판정)
-      const busSpace = pickSpace(hit.at(0.5), 0.07, parkedAt);
-      if (busSpace >= 0) { this.tapBus(g.spaceBus[busSpace]); return; }
-      // 빈 칸
-      const empty = pickSpace(hit.at(0), 0.05, (sp) => g.spaceBus[sp.id] < 0);
-      if (empty >= 0) {
-        const bay = g.bayBus();
-        if (bay && bay.state === 'bay') g.tapSpace(empty);
+    // 점이 들어 있는 칸을 찾는다 (칸은 임의 각도의 사각형). 겹치면 가운데에 더 가까운 쪽
+    const pickSpace = (pt, pad, want) => {
+      if (!pt) return -1;
+      const [px, py] = L.toLot(pt[0], pt[1]);
+      let best = -1, bestD = Infinity;
+      for (const sp of g.spaces) {
+        if (!want(sp)) continue;
+        const dx = px - sp.x, dy = py - sp.y;
+        const along = Math.abs(dx * sp.ux + dy * sp.uy), side = Math.abs(-dx * sp.uy + dy * sp.ux);
+        if (along > sp.len / 2 + pad || side > 0.5 + pad) continue;
+        const d = Math.max(along / (sp.len / 2), side / 0.5);
+        if (d < bestD) { bestD = d; best = sp.id; }
       }
-      return;
-    }
+      return best;
+    };
+    const parkedAt = (sp) => { const id = g.spaceBus[sp.id]; return id >= 0 && g.buses[id].state === 'parked'; };
+    // 주차된 버스 (지붕 높이에서 판정)
+    const busSpace = pickSpace(hit.at(0.5), 0.07, parkedAt);
+    if (busSpace >= 0) { this.tapBus(g.spaceBus[busSpace]); return; }
     const p = hit.at(0);
     if (!p) return;
+    // 빈 칸
+    const empty = pickSpace(p, 0.05, (sp) => g.spaceBus[sp.id] < 0);
+    if (empty >= 0) {
+      const bay = g.bayBus();
+      if (bay && bay.state === 'bay') g.tapSpace(empty);
+      return;
+    }
     // + 슬롯
     const open = g.slots.length;
-    if (g.extraSlots > 0 && Math.abs(p[0] - L.padX(open)) < 0.62 && p[1] > G.slotZ1 - 0.3 && p[1] < G.slotZ0 + 0.3) {
+    const tz = p[1] - L.T;
+    if (g.extraSlots > 0 && Math.abs(p[0] - L.padX(open)) < 0.62 && tz > G.slotZ1 - 0.3 && tz < G.slotZ0 + 0.3) {
       this.unlockSlot();
       return;
     }
@@ -754,7 +774,7 @@ export class World {
     const m = this.hintMove;
     if (!m) { ring.visible = false; return; }
     const g = this.game;
-    let x, z, y = 0.04;
+    let x, z, y = 0.05;
     if (m.t === 'bus') {
       const a = this.actors.get(m.id);
       if (!a || g.buses[m.id].state !== 'parked') { this.clearHint(); return; }
@@ -776,7 +796,7 @@ export class World {
     const p = {};
     const w = this.stage.view.w;
     for (const [actor, el] of this.labels) {
-      this.stage.toScreen(actor.panel, actor.x, 1.0, actor.z - (actor.panel === 'top' ? 0.2 : 0), p);
+      this.stage.toScreen(actor.x, 1.0, actor.z - 0.2, p);
       // 화면 밖으로 잘리지 않게 하고, 말풍선 꼬리는 버스를 계속 가리키게 한다
       const half = el.offsetWidth / 2 + 6;
       const x = Math.max(half, Math.min(w - half, p.x));
@@ -800,7 +820,7 @@ export class World {
       parts.push({ x: (Math.random() - 0.5) * 2, y: 0.6, z: (Math.random() - 0.5) * 2, vx: Math.cos(ang) * sp, vy: 7 + Math.random() * 7, vz: Math.sin(ang) * sp, r: Math.random() * 6, vr: 4 + Math.random() * 9 });
       mesh.setColorAt(i, c.set(PALETTE[keys[i % keys.length]]));
     }
-    this.stage.bot.scene.add(mesh);
+    this.stage.scene.add(mesh);
     this.confetti = { mesh, parts, t: 0 };
   }
 
@@ -819,7 +839,7 @@ export class World {
       cf.mesh.setMatrixAt(i, o.matrix);
     });
     cf.mesh.instanceMatrix.needsUpdate = true;
-    if (cf.t > 4) { this.stage.bot.scene.remove(cf.mesh); cf.mesh.geometry.dispose(); cf.mesh.material.dispose(); this.confetti = null; }
+    if (cf.t > 4) { this.stage.scene.remove(cf.mesh); cf.mesh.geometry.dispose(); cf.mesh.material.dispose(); this.confetti = null; }
   }
 
   render() {

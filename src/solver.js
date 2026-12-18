@@ -73,9 +73,10 @@ function mulberry32(seed) {
 }
 
 /**
- * 가벼운 플레이어 흉내: 맨 앞 손님 색 버스가 나갈 수 있으면 보내고,
- * 들어온 버스는 아무 가능한 칸에 세우고, 아니면 아무 버스나 보낸다.
+ * 가벼운 플레이어 흉내: 들어온 버스가 있으면 먼저 아무 가능한 칸에 세우고,
+ * 맨 앞 손님 색 버스가 나갈 수 있으면 보내고, 아니면 아무 버스나 보낸다.
  * → 승률(0~1). 낮을수록 "어디에 세울지"와 "무엇을 보낼지"를 생각해야 하는 레벨.
+ * (세우기와 보내기의 순서가 자유여도, 이 흉내는 항상 먼저 세운다. 규칙 설정과 무관하게 같은 잣대로 재기 위해서다)
  */
 export function casualWinRate(def, runs = 300, seed = 1) {
   const rnd = mulberry32(seed);
@@ -87,11 +88,11 @@ export function casualWinRate(def, runs = 300, seed = 1) {
       const moves = g.legalMoves();
       if (!moves.length) break;
       const front = g.queue[g.qHead];
-      const good = moves.filter((m) => m.t === 'bus' && g.buses[m.id].color === front);
       const parks = moves.filter((m) => m.t === 'space');
+      const good = moves.filter((m) => m.t === 'bus' && g.buses[m.id].color === front);
       let pick;
-      if (good.length && rnd() < 0.9) pick = good[Math.floor(rnd() * good.length)];
-      else if (parks.length) pick = parks[Math.floor(rnd() * parks.length)];
+      if (parks.length) pick = parks[Math.floor(rnd() * parks.length)];
+      else if (good.length && rnd() < 0.9) pick = good[Math.floor(rnd() * good.length)];
       else pick = moves[Math.floor(rnd() * moves.length)];
       g.apply(pick);
     }

@@ -215,7 +215,7 @@ export function makeBus(colorKey, len) {
   // 바닥에 깔리는 부드러운 그림자 (차체 윤곽을 또렷하게 해 준다)
   const blob = add(g, blobPlane(), mats.blob, false);
   blob.scale.set(parts.length + 0.62, 1, G.busW + 0.62);
-  blob.position.set(0.03, 0.012, 0.05);
+  blob.position.set(0.03, 0.028, 0.05);
   blob.renderOrder = 1;
   g.userData = { inner, bodyMat, length: parts.length, top: parts.top };
   return g;

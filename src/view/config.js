@@ -33,17 +33,17 @@ export const SCENE = {
   tail: 0xff4d45,
 };
 
-// 터미널(위 화면) 좌표. z가 작을수록 화면 위쪽(먼 곳)
+// 터미널(슬롯·하차장·손님 줄) 좌표. z가 작을수록 화면 위쪽이다.
+// 실제 장면에서는 주차장 크기에 맞춰 z로 통째로 옮겨 놓는다 (stage.js의 computeLayout 참고)
 export const G = {
-  seamZ: -0.3,         // 위 화면 맨 아래에 걸리는 바닥 선
-  roadZ: -1.25,        // 슬롯 앞 도로 중심
+  roadZ: -1.25,        // 슬롯 앞 도로 중심 (주차장을 두르는 길의 위쪽 변과 같은 줄)
   slotZ0: -2.5,        // 슬롯 패드 아래 끝
   slotZ1: -4.8,        // 슬롯 패드 위 끝
   slotPitch: 1.2,
   slotX: 0.75,         // 슬롯 줄의 가운데 x
   dockFrontZ: -4.66,   // 슬롯에 선 버스의 앞머리
   bayX: -3.55,         // 하차장 x
-  bayFrontZ: -1.85,    // 하차장에 선 버스의 앞머리
+  bayFrontZ: -2.05,    // 하차장에 선 버스의 앞머리
   platformZ: -5.3,     // 아스팔트 승강장 위 끝
   platformHalf: 5.05,  // 승강장 반폭
   queueFrontZ: -5.85,  // 대기줄 맨 앞
@@ -54,7 +54,6 @@ export const G = {
   busW: 0.78,
   busH: 0.62,
   busY: 0.09,
-  topHalf: 4.55,       // 위 화면 아래 끝에서 보이는 반폭
 };
 
 /** 버스 길이(칸) → 실제 차체 길이 */
